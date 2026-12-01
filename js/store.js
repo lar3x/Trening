@@ -1,11 +1,13 @@
 // Edina pot do podatkov. Noben zaslon ne kliče localStorage sam.
+import { FOODS } from './foods.js';
 // Vse je en JSON objekt pod ključem KEY. Ob spremembi oblike se dvigne
 // SCHEMA_VERSION in dopolni migrate(), sicer posodobitev pobriše zgodovino.
 
 const KEY = 'gymapp';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 // 2: vaja v treningu ima svoj zapisek (note); trening v teku zna urejati shranjenega (editingId).
 // 3: koraki (stepsEntries), en vnos na dan.
+// 4: prehrana: lastna živila (foods) in pojedeno (foodEntries).
 
 export const SET_KINDS = ['normal', 'band', 'time', 'empty'];
 // Vrste iz stare aplikacije. Ob uvozu ostanejo, kot so (zgodovina se ne
@@ -65,6 +67,8 @@ function empty() {
     measurementEntries: [],
     cardioEntries: [],
     stepsEntries: [],
+    foods: [],
+    foodEntries: [],
     draft: null,
     legacy: null,
   };
@@ -176,6 +180,8 @@ function migrate(d) {
   out.stepsEntries = arr(d.stepsEntries)
     .filter((x) => num(x.steps) != null && /^\d{4}-\d{2}-\d{2}$/.test(str(x.date)))
     .map((x) => ({ id: str(x.id) || newId(), date: x.date, steps: Math.round(num(x.steps)) }));
+  out.foods = arr(d.foods).map(cleanFood).filter((f) => f.name);
+  out.foodEntries = arr(d.foodEntries).map(cleanFoodEntry).filter(Boolean);
   out.draft = d.draft && typeof d.draft === 'object'
     ? {
         name: str(d.draft.name),
@@ -905,6 +911,233 @@ export function hasStravaActivity(stravaId) {
   return data.cardioEntries.some((c) => c.stravaId != null && String(c.stravaId) === String(stravaId));
 }
 
+// ---------- prehrana ----------
+// Živilo: vrednosti so na 100 g (base 'g100') ali na eno enoto (base 'unit', npr.
+// ploščica z deklaracije "na kos"). unit = { label, grams } omogoči vnos v kosih;
+// grams je pri base 'unit' neobvezen. Vgrajena živila (js/foods.js) imajo id 'c<koda>'.
+// Vnos (foodEntry) hrani vrednosti za 1 g ali 1 enoto (per), da zgodovina ostane,
+// tudi ko živilo popraviš ali izbrišeš.
+
+export const MEALS = [
+  { id: 'breakfast', label: 'Zajtrk', to: 'v zajtrk', add: 'zajtrk' },
+  { id: 'lunch', label: 'Kosilo', to: 'v kosilo', add: 'kosilo' },
+  { id: 'dinner', label: 'Večerja', to: 'v večerjo', add: 'večerjo' },
+  { id: 'snack', label: 'Prigrizki', to: 'med prigrizke', add: 'prigrizek' },
+];
+// Funkcija (ne konstanta), ker jo migrate() kliče že ob nalaganju modula.
+function isMeal(m) { return m === 'breakfast' || m === 'lunch' || m === 'dinner' || m === 'snack'; }
+
+const BUILTIN_FOODS = FOODS.map(([code, name, kcal, protein, carbs, fat, label, grams]) => ({
+  id: 'c' + code, name, base: 'g100', kcal, protein, carbs, fat,
+  unit: label ? { label, grams } : null, builtin: true,
+}));
+const BUILTIN_BY_ID = new Map(BUILTIN_FOODS.map((f) => [f.id, f]));
+
+function cleanFood(f) {
+  f = f || {};
+  const base = f.base === 'unit' ? 'unit' : 'g100';
+  const grams = num(f.unit && f.unit.grams);
+  const unit = base === 'unit' || grams > 0
+    ? { label: str(f.unit && f.unit.label) || 'kos', grams: grams > 0 ? grams : null }
+    : null;
+  return {
+    id: str(f.id) || newId(),
+    name: str(f.name).trim().replace(/\s+/g, ' '),
+    base,
+    kcal: Math.max(0, num(f.kcal) || 0),
+    protein: Math.max(0, num(f.protein) || 0),
+    carbs: Math.max(0, num(f.carbs) || 0),
+    fat: Math.max(0, num(f.fat) || 0),
+    unit,
+    createdAt: str(f.createdAt, new Date().toISOString()),
+  };
+}
+
+function cleanFoodEntry(e) {
+  e = e || {};
+  const qty = num(e.qty);
+  if (!(qty > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(str(e.date))) return null;
+  const per = e.per || {};
+  return {
+    id: str(e.id) || newId(),
+    date: e.date,
+    meal: isMeal(e.meal) ? e.meal : 'snack',
+    foodId: str(e.foodId),
+    name: str(e.name) || 'Hrana',
+    qty,
+    unit: e.unit === 'unit' ? 'unit' : 'g',
+    unitLabel: str(e.unitLabel) || null,
+    unitGrams: num(e.unitGrams),
+    per: { kcal: num(per.kcal) || 0, protein: num(per.protein) || 0, carbs: num(per.carbs) || 0, fat: num(per.fat) || 0 },
+    createdAt: str(e.createdAt, new Date().toISOString()),
+  };
+}
+
+export function getFood(id) {
+  return BUILTIN_BY_ID.get(id) || data.foods.find((f) => f.id === id) || null;
+}
+
+export function listCustomFoods() { return [...data.foods].sort(byName); }
+
+/** Iskanje po vseh živilih: najprej imena, ki se začnejo z iskanim, nato besede, nato vsebovano. */
+export function searchFoods(query, limit = 60) {
+  const q = normalizeName(query);
+  const all = [...data.foods, ...BUILTIN_FOODS];
+  if (!q) return [...all].sort(byName).slice(0, limit);
+  const a = [], b = [], c = [];
+  for (const f of all) {
+    const n = normalizeName(f.name);
+    if (n.startsWith(q)) a.push(f);
+    else if (n.split(/[\s,(]+/).some((w) => w.startsWith(q))) b.push(f);
+    else if (n.includes(q)) c.push(f);
+  }
+  // "piš" najde tudi "Pistacije"; ime, ki se ujema s šumniki vred, gre naprej.
+  const raw = String(query).toLowerCase().trim();
+  const exactFirst = (x, y) => (y.name.toLowerCase().startsWith(raw) - x.name.toLowerCase().startsWith(raw)) || byName(x, y);
+  return [...a.sort(exactFirst), ...b.sort(byName), ...c.sort(byName)].slice(0, limit);
+}
+
+/** Hranilne vrednosti za 1 g (unit 'g') ali 1 enoto (unit 'unit'). null, če ni mogoče. */
+export function foodPer(food, unit) {
+  const v = { kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat };
+  const grams = food.unit && food.unit.grams;
+  let factor;
+  if (food.base === 'g100') factor = unit === 'unit' ? (grams ? grams / 100 : null) : 1 / 100;
+  else factor = unit === 'unit' ? 1 : (grams ? 1 / grams : null);
+  if (factor == null) return null;
+  return { kcal: v.kcal * factor, protein: v.protein * factor, carbs: v.carbs * factor, fat: v.fat * factor };
+}
+
+/** Enote, v katerih se živilo lahko vpiše: 'g' in/ali 'unit'. */
+export function foodUnits(food) {
+  const out = [];
+  if (food.base === 'g100' || (food.unit && food.unit.grams)) out.push('g');
+  if (food.unit) out.push('unit');
+  return out;
+}
+
+export function entryTotals(e) {
+  return { kcal: e.per.kcal * e.qty, protein: e.per.protein * e.qty, carbs: e.per.carbs * e.qty, fat: e.per.fat * e.qty };
+}
+
+export function addFoodEntry({ date = todayIso(), meal, foodId, qty, unit = 'g' }) {
+  const food = getFood(foodId);
+  const q = num(qty);
+  const per = food && foodPer(food, unit);
+  if (!food || !per || !(q > 0)) return null;
+  const e = cleanFoodEntry({
+    date, meal, foodId, name: food.name, qty: q, unit,
+    unitLabel: food.unit ? food.unit.label : null, unitGrams: food.unit ? food.unit.grams : null, per,
+  });
+  if (!e) return null;
+  data.foodEntries.push(e);
+  persist();
+  return e;
+}
+
+/** Popravi količino, enoto ali obrok. Nova enota vzame vrednosti iz živila, če še obstaja. */
+export function updateFoodEntry(id, patch) {
+  const e = data.foodEntries.find((x) => x.id === id);
+  if (!e) return false;
+  if (patch.unit && patch.unit !== e.unit) {
+    const food = getFood(e.foodId);
+    const per = food && foodPer(food, patch.unit);
+    if (!per) return false;
+    e.unit = patch.unit;
+    e.per = per;
+  }
+  if ('qty' in patch) { const q = num(patch.qty); if (!(q > 0)) return false; e.qty = q; }
+  if (isMeal(patch.meal)) e.meal = patch.meal;
+  if (patch.date && /^\d{4}-\d{2}-\d{2}$/.test(patch.date)) e.date = patch.date;
+  persist();
+  return true;
+}
+
+export function removeFoodEntry(id) {
+  data.foodEntries = data.foodEntries.filter((e) => e.id !== id);
+  persist();
+}
+
+export function foodEntriesOn(day) {
+  return data.foodEntries.filter((e) => e.date === day)
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+}
+
+export function foodTotals(day) {
+  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  for (const e of data.foodEntries) {
+    if (e.date !== day) continue;
+    const x = entryTotals(e);
+    t.kcal += x.kcal; t.protein += x.protein; t.carbs += x.carbs; t.fat += x.fat;
+  }
+  return t;
+}
+
+/** Zadnji vnos tega živila (za "zadnjič" in hitro dodajanje). */
+export function lastFoodEntry(foodId) {
+  let best = null;
+  for (const e of data.foodEntries) {
+    if (e.foodId === foodId && (!best || e.date > best.date || (e.date === best.date && e.createdAt > best.createdAt))) best = e;
+  }
+  return best;
+}
+
+/** Nazadnje vpisana živila (vsako enkrat), najnovejša prva; samo ta, ki še obstajajo. */
+export function recentFoods(limit = 30) {
+  const sorted = [...data.foodEntries].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1)));
+  const seen = new Set(), out = [];
+  for (const e of sorted) {
+    if (seen.has(e.foodId)) continue;
+    seen.add(e.foodId);
+    const food = getFood(e.foodId);
+    if (food) out.push({ food, last: e });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function createFood(input) {
+  const f = cleanFood({ ...input, id: newId() });
+  if (!f.name) return null;
+  data.foods.push(f);
+  persist();
+  return f;
+}
+
+export function updateFood(id, input) {
+  const i = data.foods.findIndex((f) => f.id === id);
+  if (i < 0) return false;
+  const f = cleanFood({ ...data.foods[i], ...input, id });
+  if (!f.name) return false;
+  data.foods[i] = f;
+  // Ime v preteklih vnosih sledi živilu; vrednosti ostanejo, kot so bile vpisane.
+  for (const e of data.foodEntries) if (e.foodId === id) e.name = f.name;
+  persist();
+  return true;
+}
+
+/** Izbriše lastno živilo; pretekli vnosi ostanejo (imajo svoje vrednosti). */
+export function removeFood(id) {
+  data.foods = data.foods.filter((f) => f.id !== id);
+  persist();
+}
+
+/** Obrok, ki ga ura dneva najverjetneje pomeni. */
+export function mealForTime(d = new Date()) {
+  const m = d.getHours() * 60 + d.getMinutes();
+  if (m < 10 * 60 + 30) return 'breakfast';
+  if (m < 15 * 60) return 'lunch';
+  if (m >= 17 * 60 + 30 && m < 22 * 60) return 'dinner';
+  return 'snack';
+}
+
+/** Dnevni cilji iz nastavitev; null pomeni, da cilja ni. */
+export function nutritionGoals() {
+  const s = data.settings;
+  const g = (k) => (num(s[k]) > 0 ? num(s[k]) : null);
+  return { kcal: g('kcalGoal'), protein: g('proteinGoal'), carbs: g('carbsGoal'), fat: g('fatGoal') };
+}
+
 // ---------- koledar in povzetki ----------
 
 /** Ponedeljek tedna, v katerem je dan. */
@@ -1002,6 +1235,7 @@ export function summary(d = data) {
     cardio: d.cardioEntries.length,
     bodyweight: d.bodyweightEntries.length,
     steps: (d.stepsEntries || []).length,
+    food: (d.foodEntries || []).length,
   };
 }
 

@@ -7,10 +7,11 @@ import * as store from './store.js';
 import { exportBackup } from './settings.js';
 import { screen as training } from './screens/training.js';
 import { screen as cardio } from './screens/cardio.js';
+import { screen as nutrition } from './screens/nutrition.js';
 import { screen as body } from './screens/body.js';
 import { screen as progress } from './screens/progress.js';
 
-const SCREENS = [training, cardio, body, progress];
+const SCREENS = [training, cardio, nutrition, body, progress];
 
 const screenEl = document.getElementById('screen');
 const tabbar = document.getElementById('tabbar');

@@ -54,6 +54,45 @@ export function openSettings() {
           h('span', { class: 'form-field__wrap' }, height, h('span', { class: 'form-field__unit' }, 'cm'))),
         h('p', { class: 'hint', style: { marginTop: '8px' } }, 'Neobvezno: iz višine se oceni, koliko kilometrov prehodiš s koraki. Kalorije iz korakov potrebujejo samo težo.')));
 
+      // --- prehrana ---
+      const goalRow = (key, label, hint, unit, stepBy, max) => {
+        const input = h('input', {
+          class: 'stepper__input tabular', type: 'text', inputmode: 'numeric', autocomplete: 'off',
+          placeholder: '—', 'aria-label': `${label} v ${unit}`,
+        });
+        const show = () => { const v = store.getSettings()[key]; input.value = v ? String(v) : ''; };
+        const save = (v) => {
+          if (v == null) store.setSetting(key, null);
+          else store.setSetting(key, Math.max(0, Math.min(max, Math.round(v))) || null);
+          show();
+          changed = true;
+        };
+        input.addEventListener('change', () => {
+          const v = parseNum(input.value);
+          if (input.value.trim() && (v == null || v < 0)) { toast('Vpiši število'); show(); return; }
+          save(input.value.trim() ? v : null);
+        });
+        const bump = (dir) => {
+          const cur = parseNum(input.value) || 0;
+          save(Math.max(0, Math.round(cur / stepBy) * stepBy + dir * stepBy) || null);
+        };
+        show();
+        return h('div', { class: 'goal-row' },
+          h('div', { class: 'goal-row__label' }, h('b', null, label), h('small', null, hint)),
+          h('div', { class: 'stepper' },
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: manj`, onclick: () => bump(-1) }, iconEl('minus', 18)),
+            h('label', { class: 'stepper__box' }, input, h('small', null, unit)),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: več`, onclick: () => bump(1) }, iconEl('plus', 18))));
+      };
+      wrap.append(h('section', null,
+        h('h3', { class: 'settings-title' }, 'Prehrana'),
+        h('div', { class: 'goal-list' },
+          goalRow('kcalGoal', 'Dnevni cilj', 'koliko kalorij na dan', 'kcal', 50, 10000),
+          goalRow('proteinGoal', 'Beljakovine', 'neobvezno', 'g', 5, 1000),
+          goalRow('carbsGoal', 'Oglj. hidrati', 'neobvezno', 'g', 5, 1000),
+          goalRow('fatGoal', 'Maščobe', 'neobvezno', 'g', 5, 1000)),
+        h('p', { class: 'hint', style: { marginTop: '8px' } }, 'Prazno pomeni brez cilja. Podatki o živilih: Ciqual 2025, ANSES (CC BY 4.0).')));
+
       // --- kopija ---
       const s = store.summary();
       const fileInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });

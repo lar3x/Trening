@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import {
   h, header, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast,
-  fmt, parseNum, fmtDuration, fmtPace, fmtRelative, monthName,
+  fmt, parseNum, fmtDuration, fmtPace, fmtRelative, monthName, plural,
 } from '../ui.js';
 import { openSettings } from '../settings.js';
 
@@ -41,14 +41,25 @@ function weekSummary() {
   const today = store.todayIso();
   const from = store.weekStart(today);
   const t = store.cardioTotals(from, today);
-  const stat = (value, label) => h('div', { class: 'stat' }, h('strong', { class: 'tabular' }, value), h('span', null, label));
+  // Ena velika številka (km; brez razdalje čas), pod njo ostale tri. Številka in enota skupaj.
+  const value = (v, unit) => [v, unit ? h('small', null, unit) : null];
+  const time = hoursText(t.durationSec);
+  const heroIsKm = t.distanceKm > 0 || !t.durationSec;
+  const stat = (v, unit, label) => h('div', { class: 'stat' }, h('strong', { class: 'tabular' }, value(v, unit)), h('span', null, label));
   return h('div', { class: 'card card--glow summary' },
     h('p', { class: 'summary__title' }, 'Ta teden'),
+    h('p', { class: 'summary__hero tabular' }, heroIsKm ? value(fmt(t.distanceKm || 0, 1), 'km') : value(time.v, time.unit)),
     h('div', { class: 'summary__stats' },
-      stat(t.count ? String(t.count) : '0', t.count === 1 ? 'aktivnost' : 'aktivnosti'),
-      stat(t.distanceKm ? fmt(t.distanceKm, 1) : '0', 'km'),
-      stat(t.durationSec ? fmtDuration(t.durationSec) : '0 min', 'čas'),
-      stat(t.kcal ? fmt(t.kcal, 0) : '0', 'kcal')));
+      stat(String(t.count), null, plural(t.count, ['aktivnost', 'aktivnosti', 'aktivnosti', 'aktivnosti'])),
+      heroIsKm ? stat(time.v, time.unit, 'čas') : stat(fmt(t.distanceKm || 0, 1), 'km', 'razdalja'),
+      stat(fmt(t.kcal || 0, 0), 'kcal', 'porabljeno')));
+}
+
+/** 9300 s → { v: '2:35', unit: 'h' }; 2700 s → { v: '45', unit: 'min' }. */
+function hoursText(sec) {
+  const m = Math.round((sec || 0) / 60);
+  if (m < 60) return { v: String(m), unit: 'min' };
+  return { v: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, unit: 'h' };
 }
 
 /** Obrazec za nov vnos ali popravek. onSubmit vrne true, če je vnos sprejet. */

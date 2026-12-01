@@ -102,7 +102,7 @@ components:
 
 ## Overview
 
-A personal training log used one-handed between sets, then reviewed at home. Chosen by the owner from mockups in `osnutki/izbrano/` (2026-11-11): a dark, minimal, modern look. A gradient made from the accent colour glows at the top of every screen; content sits on dark glass cards; a floating light-glass capsule holds the four tabs. Numbers stay the loudest thing on screen. The accent is chosen per person (presets in `js/theme.js`, default red), and every rule here works for any preset. Mockups are made in red only until the other colours are revisited at the very end.
+A personal training log used one-handed between sets, then reviewed at home. Chosen by the owner from mockups in `osnutki/izbrano/` (2026-11-11): a dark, minimal, modern look. A gradient made from the accent colour glows at the top of every screen; content sits on dark glass cards; a floating light-glass capsule holds the five tabs. Numbers stay the loudest thing on screen. The accent is chosen per person (presets in `js/theme.js`, default red), and every rule here works for any preset. Mockups are made in red only until the other colours are revisited at the very end.
 
 ## Colors
 
@@ -158,6 +158,12 @@ As in the stats mockup: big last value with a small unit, under it "↑ 13 kg od
 ### Bar chart
 Same readout as the line chart (big value of the highlighted bar, "ta teden · povprečje … na teden"). Bars are soft rounded columns on faint full-height tracks, in a 50 % accent mix; the highlighted bar (this week, or the last day with steps) uses an accent-text → accent gradient with a soft glow. Four date labels, no value labels; touching shows a bar.
 
+### Cardio week card
+Glow card: "Ta teden", one hero number (km, or time when there is no distance) at 40/750 with a small unit, then a seam and three columns (aktivnosti, čas as "2:35 h", porabljeno kcal). Number and unit always sit together; nothing is truncated.
+
+### Prehrana (`#/prehrana`, past day `#/prehrana/<YYYY-MM-DD>`)
+Glow day card: round glass prev/next buttons around "Danes"/"Včeraj"/date (next disabled on today); a 136px ring (accent-text → accent gradient, white 8 % track) with the kcal left in the centre ("kcal čez cilj" in accent-text when over), Pojedeno and Cilj beside it; without a goal, eaten kcal and a soft "Nastavi dnevni cilj" button. Under a seam three macros (value / goal g, 6px bar). Then one card per meal (Zajtrk, Kosilo, Večerja, Prigrizki): name and kcal, rows with name, amount and protein, kcal right; a soft "+ Dodaj" (dashed when the meal is empty). Picker sheet: search, segmented Zadnje / Moje / Vse (hidden while searching), rows with "zadnjič" and a round soft + that adds last time's amount in one tap; the picker stays open for more and says "Dodano: n · kcal". Amount sheet: per-100 g line, unit segmented (grami / kos) when both exist, −/+ glass buttons around a 64px dark well, quick chips, the "zadnjič" box (tap copies), four nutrient tiles (kcal with accent glow), meal segmented, primary "Dodaj v …".
+
 ### Exercise stats (`#/napredek/vaja/<id>`)
 Period segmented control (30 dni / 3 mes. / Leto / Vse); four tiles with ring icons (Rekord with accent glow, Serije, Ponovitve or Skupni čas, Volumen / Najdaljši čas / Zadnja elastika) and a delta to the previous equal period; a heatmap of sets (rows) by the last 12 sessions (columns), brighter = heavier, glowing = record; the 1RM line chart; the last five sessions as set pills.
 
@@ -168,7 +174,7 @@ Primary: accent fill with a soft accent shadow. Default/secondary/ghost: glass. 
 White 6 % fill, white 10 % border; on focus the border turns `--accent-text` with a 4px accent ring. Set inputs are darker wells (black 34 %).
 
 ### Navigation
-Light glass capsule (68px, radius 34) with four tabs, icon over an 11.5px label. The active tab is a lighter glass lens with the icon and label in `--accent-text`.
+Light glass capsule (68px, radius 34) with five tabs (Trening, Cardio, Prehrana, Telo, Napredek), icon over an 11px label (10px under 350px). The active tab is a lighter glass lens with the icon and label in `--accent-text`.
 
 ### Bottom sheet
 Dark sheet with a faint accent glow, radius 28. Rises with `cubic-bezier(0.32, 0.72, 0, 1)` in 300ms, closes in 200ms, dismisses by drag or flick. Destructive actions sit last, separated, in danger red.
