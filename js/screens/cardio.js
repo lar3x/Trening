@@ -1,10 +1,13 @@
-// Zaslon CARDIO: vnos aktivnosti (vrsta, trajanje, razdalja, kalorije) in zgodovina.
+// Zaslon CARDIO: kot trening. Vrste aktivnosti so vrstice z ▶ (odpre vnos za to vrsto),
+// "+ Nov" za drugo vrsto, vsi vnosi so pod #/cardio/vsi.
 import * as store from '../store.js';
 import {
   h, header, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast,
   fmt, parseNum, fmtDuration, fmtPace, fmtRelative, monthName, plural,
 } from '../ui.js';
+import { icon } from '../icons.js';
 import { openSettings } from '../settings.js';
+import { backHeader } from './archive.js';
 
 // Ponudijo se samo, dokler zgodovina ne pove, kaj delaš ti.
 const STARTER_TYPES = ['Tek', 'Kolo', 'Hoja', 'Stairmaster'];
@@ -14,28 +17,75 @@ export const screen = {
   id: 'cardio',
   icon: 'pulse',
   label: 'Cardio',
-  render(root, ctx) {
+  render(root, ctx, params) {
+    if (params && params[0] === 'vsi') return renderAll(root, ctx);
     root.append(header('pulse', 'Cardio', iconButton('gear', 'Nastavitve', openSettings)));
     const body = h('div', { class: 'content' });
 
     body.append(weekSummary());
 
-    body.append(h('h2', { class: 'section-title' }, 'Nov vnos'));
-    body.append(h('div', { class: 'card card--pad' }, cardioForm({
-      initial: null,
-      submitLabel: 'Shrani',
-      onSubmit: (entry) => {
-        if (!store.addCardio(entry)) { toast('Vpiši vsaj trajanje, razdaljo ali kalorije'); return false; }
-        toast('Cardio shranjen');
-        ctx.rerender();
-        return true;
-      },
-    })));
+    // Vrste iz zgodovine (najpogostejša prva); brez zgodovine začetni predlogi.
+    const all = store.listCardio();
+    const known = store.cardioTypes();
+    const types = known.length ? known : STARTER_TYPES;
+    const lastOf = (t) => all.find((c) => store.normalizeName(c.type) === store.normalizeName(t)) || null;
+    body.append(
+      h('div', { class: 'section-head' },
+        h('h2', { class: 'section-title' }, 'Cardio'),
+        h('button', { class: 'pill-btn', type: 'button', onclick: () => openEntry(ctx, null) }, iconEl('plus', 18), 'Nov')),
+      h('div', { class: 'list' }, types.map((t, i) => typeRow(ctx, t, lastOf(t), i === 0))));
 
-    body.append(history(ctx));
+    if (all.length) {
+      body.append(h('a', { class: 'btn btn--soft btn--quiet btn--block home-archive', href: '#/cardio/vsi' }, iconEl('calendar', 18), 'Vsi vnosi'));
+    }
     root.append(body);
   },
 };
+
+/** Vrstica vrste: ime, kdaj zadnjič, zadnji vnos. Dotik ali ▶ odpre vnos za to vrsto. */
+function typeRow(ctx, type, last, first) {
+  const open = () => openEntry(ctx, type);
+  return h('div', { class: 'tpl-row' },
+    h('button', { class: 'tpl-row__main', type: 'button', onclick: open, 'aria-label': `Vpiši ${type}` },
+      h('span', { class: 'tpl-row__top' },
+        h('strong', null, type),
+        h('small', null, last ? fmtRelative(last.date) : 'še ne')),
+      h('span', { class: 'tpl-row__ex' }, last ? describeCardio(last) || '—' : 'trajanje, razdalja, kalorije')),
+    h('button', {
+      class: `play-btn${first ? ' play-btn--first' : ''}`, type: 'button',
+      'aria-label': `Vpiši ${type}`, onclick: open, html: icon('play', 16),
+    }));
+}
+
+/** Okno za nov vnos. Z vrsto (▶) je vrsta že izbrana; brez nje (+ Nov) se izbere ali vpiše. */
+function openEntry(ctx, type) {
+  const last = type ? store.listCardio().find((c) => store.normalizeName(c.type) === store.normalizeName(type)) : null;
+  openSheet({
+    title: type || 'Nov cardio',
+    body: (close) => h('div', { class: 'stack' },
+      last ? h('p', { class: 'sheet__text' }, `Zadnjič (${fmtRelative(last.date)}): ${describeCardio(last) || '—'}`) : null,
+      cardioForm({
+        initial: null,
+        fixedType: type,
+        hints: last,
+        submitLabel: 'Shrani',
+        onSubmit: (entry) => {
+          if (!store.addCardio(entry)) { toast('Vpiši vsaj trajanje, razdaljo ali kalorije'); return false; }
+          close();
+          toast(`${entry.type} shranjen`);
+          ctx.rerender();
+          return true;
+        },
+      })),
+  });
+}
+
+function renderAll(root, ctx) {
+  root.append(backHeader('Vsi vnosi', '#/cardio'));
+  const body = h('div', { class: 'content' });
+  body.append(history(ctx));
+  root.append(body);
+}
 
 function weekSummary() {
   const today = store.todayIso();
@@ -62,11 +112,15 @@ function hoursText(sec) {
   return { v: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, unit: 'h' };
 }
 
-/** Obrazec za nov vnos ali popravek. onSubmit vrne true, če je vnos sprejet. */
-export function cardioForm({ initial, submitLabel, onSubmit }) {
+/**
+ * Obrazec za nov vnos ali popravek. onSubmit vrne true, če je vnos sprejet.
+ * fixedType: vrsta je že izbrana (brez izbire); hints: zadnji vnos te vrste za sive namige v poljih.
+ */
+export function cardioForm({ initial, submitLabel, onSubmit, fixedType = null, hints = null }) {
   const known = store.cardioTypes();
   const types = [...known, ...STARTER_TYPES.filter((s) => !known.some((k) => store.normalizeName(k) === store.normalizeName(s)))].slice(0, 8);
-  let type = initial ? initial.type : (known[0] || STARTER_TYPES[0]);
+  // Pri "+ Nov" je polje prazno: nova vrsta se vpiše ali izbere s čipom.
+  let type = fixedType || (initial ? initial.type : '');
 
   const typeInput = h('input', { class: 'field', type: 'text', placeholder: 'Vrsta aktivnosti', autocomplete: 'off', value: type });
   const chips = h('div', { class: 'chips chips--scroll' });
@@ -83,15 +137,15 @@ export function cardioForm({ initial, submitLabel, onSubmit }) {
   typeInput.addEventListener('input', renderChips);
   renderChips();
 
-  const field = (label, unit, mode, value) => {
-    const input = h('input', { class: 'field field--num', type: 'text', inputmode: mode, autocomplete: 'off', placeholder: '0' });
+  const field = (label, unit, mode, value, hint) => {
+    const input = h('input', { class: 'field field--num', type: 'text', inputmode: mode, autocomplete: 'off', placeholder: hint != null ? fmt(hint, 1) : '0' });
     if (value != null) input.value = fmt(value, 2);
     return { input, el: h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, label),
       h('span', { class: 'form-field__wrap' }, input, h('span', { class: 'form-field__unit' }, unit))) };
   };
-  const dur = field('Trajanje', 'min', 'decimal', initial && initial.durationSec != null ? initial.durationSec / 60 : null);
-  const dist = field('Razdalja', 'km', 'decimal', initial ? initial.distanceKm : null);
-  const kcal = field('Kalorije', 'kcal', 'numeric', initial ? initial.kcal : null);
+  const dur = field('Trajanje', 'min', 'decimal', initial && initial.durationSec != null ? initial.durationSec / 60 : null, hints && hints.durationSec ? Math.round(hints.durationSec / 60) : null);
+  const dist = field('Razdalja', 'km', 'decimal', initial ? initial.distanceKm : null, hints && hints.distanceKm);
+  const kcal = field('Kalorije', 'kcal', 'numeric', initial ? initial.kcal : null, hints && hints.kcal);
   const date = h('input', { class: 'field', type: 'date', value: initial ? initial.date : store.todayIso(), max: store.todayIso() });
 
   const submit = () => {
@@ -107,7 +161,7 @@ export function cardioForm({ initial, submitLabel, onSubmit }) {
   };
 
   return h('div', { class: 'stack' },
-    h('div', { class: 'stack stack--tight' }, chips, typeInput),
+    fixedType ? null : h('div', { class: 'stack stack--tight' }, chips, typeInput),
     h('div', { class: 'form-grid' }, dur.el, dist.el, kcal.el,
       h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, 'Datum'), date)),
     h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: submit }, submitLabel));
@@ -130,7 +184,6 @@ function history(ctx) {
     wrap.append(h('p', { class: 'muted-note' }, 'Tu se bodo zbirale tvoje aktivnosti.'));
     return wrap;
   }
-  wrap.append(h('h2', { class: 'section-title' }, 'Zgodovina'));
   let month = null, group = null;
   for (const c of list.slice(0, historyLimit)) {
     const m = c.date.slice(0, 7);

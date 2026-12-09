@@ -59,6 +59,15 @@
 
 html, body { height: 100%; height: 100dvh; }
 
+/* Aplikacija na začetnem zaslonu iPhona: iOS (WebKit 301108) da oknu višino zaslona brez pasu
+   z uro, zato spodaj ostane prazen pas. Dokument naj bo visok kot cel zaslon (največ 100lvh,
+   da se pri neprosojni vrstici z uro nič ne pomakne); spodnja vrstica mu potem sledi.
+   Samo v nameščeni aplikaciji: v Safariju ostane 100dvh. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html { height: 100vh; height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+  body { height: 100%; }
+}
+
 body {
   margin: 0;
   color: var(--tx);
@@ -423,6 +432,10 @@ h1, h2, h3, p { margin: 0; }
 .chip--static:active { transform: none; }
 .chip .i { color: var(--mu); }
 .chip--live .i { color: var(--accent-text); }
+/* Štoparica treninga: na pavzi posivi. */
+.chip--timer { min-height: 44px; }
+.chip--timer.is-paused { color: var(--mu); background: rgba(255, 255, 255, 0.04); box-shadow: none; }
+.chip--timer.is-paused .i { color: var(--mu); }
 .chip small { color: var(--mu); font-size: 13px; font-weight: 500; }
 .chip__overlay { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 
@@ -462,37 +475,22 @@ input[type="search"]::-webkit-search-cancel-button { filter: invert(0.7); }
 /* ==========================================================================
    Začetna stran: kartica tedna, predloge
    ========================================================================== */
-.week-card { display: block; padding: 18px 18px 16px; color: var(--tx); transition: transform 140ms var(--ease-out); }
+.week-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; color: var(--tx); transition: transform 140ms var(--ease-out); }
 .week-card:active { transform: scale(0.99); }
-.week-card__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.week-card__label { font-size: 13px; color: var(--mu); font-weight: 500; }
-.week-card__big { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.15; margin-top: 2px; }
-.week-card__big span { font-size: 16px; font-weight: 600; letter-spacing: 0; color: rgba(255, 255, 255, 0.8); }
-.streak-pill {
-  display: inline-flex; align-items: center; gap: 5px; flex: none;
-  padding: 7px 11px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.10);
-  font-size: 12.5px; font-weight: 650; white-space: nowrap;
-}
-.streak-pill .i { color: var(--accent-text); }
-.week-strip { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 16px; }
-.week-day { display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--mu2); }
-.week-day i {
-  width: 30px; height: 30px; border-radius: 50%;
+.week-card__txt { display: flex; flex-direction: column; min-width: 0; white-space: nowrap; }
+.week-card__txt b { font-size: 16px; font-weight: 700; }
+.week-card__txt small { font-size: 13.5px; color: var(--mu); font-weight: 500; }
+.week-dots { display: flex; gap: 5px; flex: none; }
+.week-dots i {
+  width: 26px; height: 26px; border-radius: 50%;
   display: grid; place-items: center;
-  font-style: normal; font-size: 12.5px; font-variant-numeric: tabular-nums;
-  background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.6);
+  font-style: normal; font-size: 12px; font-weight: 650;
+  background: rgba(255, 255, 255, 0.06); color: var(--mu);
 }
-.week-day.is-done, .week-day.is-today { color: var(--tx); }
-.week-day.is-done i {
-  background: var(--accent); color: var(--on-accent);
-  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 90%, transparent);
-}
-.week-day.is-today:not(.is-done) i {
-  border: 1.5px solid var(--accent-text);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: #fff;
-}
+.week-dots i.is-done { background: var(--accent); color: var(--on-accent); box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 90%, transparent); }
+.week-dots i.is-today:not(.is-done) { box-shadow: inset 0 0 0 1.5px var(--accent-text); color: var(--tx); }
+@media (max-width: 370px) { .week-dots { gap: 3px; } .week-dots i { width: 23px; height: 23px; font-size: 11px; } }
+.home-archive { margin-top: 22px; gap: 8px; min-height: 52px; }
 
 .tpl-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); }
 .tpl-row:last-child { border-bottom: 0; }
@@ -830,6 +828,37 @@ a.mcal__d:active { transform: scale(0.92); }
 .cal-legend i.is-train { background: var(--accent); }
 .cal-legend i.is-cardio { box-shadow: inset 0 0 0 2px var(--accent-text); }
 .cal-legend i.is-today { outline: 1.5px solid #fff; outline-offset: 1px; }
+.month-head__sub { font-size: 13px; color: var(--mu); font-weight: 600; margin-top: 2px; }
+
+/* gumba Statistika vaje / cardia */
+.stat-btn { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 12px; padding: 14px 16px; min-height: 72px; color: var(--tx); text-align: left; }
+.stat-btn:active { transform: scale(0.99); }
+.stat-btn__ic { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.stat-btn__t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.stat-btn__t b { font-size: 17px; font-weight: 700; }
+.stat-btn__t span { font-size: 13.5px; color: var(--mu); }
+.stat-btn > .i:last-child { color: var(--mu); }
+
+/* zadnji PR-ji */
+.pr-list { padding: 4px 16px; }
+.pr-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; color: var(--tx); border-top: 1px solid var(--line); }
+.pr-row:first-child { border-top: 0; }
+.pr-row__ic { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
+.pr-row__t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pr-row__t b { font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-row__t span { font-size: 13.5px; color: var(--mu); }
+.pr-row__w { font-weight: 700; white-space: nowrap; }
+
+/* statistika cardia po vrstah */
+.type-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.type-row:first-child { border-top: 0; }
+.type-row__t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.type-row__t b { font-size: 16px; font-weight: 650; }
+.type-row__t span { font-size: 13.5px; color: var(--mu); }
+.type-row__best { display: flex; flex-direction: column; align-items: flex-end; }
+.type-row__best small { font-size: 12px; color: var(--mu); }
+.type-row__best b { font-size: 15px; font-weight: 700; }
+.cal-stat b small { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.7); letter-spacing: 0; }
 
 .select {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -871,6 +900,25 @@ a.mcal__d:active { transform: scale(0.92); }
 }
 .stat-tile--hi .ring { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent-text) 40%, transparent); }
 
+.stat-tiles--one { grid-template-columns: 1fr; }
+.stat-tiles--one .stat-tile { min-height: 0; }
+.ex-cal { display: flex; flex-direction: column; gap: 14px; }
+button.mcal__d { border: 0; background: none; padding: 0; font: inherit; font-size: 14px; font-weight: 600; }
+button.mcal__d.is-train { background: var(--accent); }
+button.mcal__d:active { transform: scale(0.92); }
+.mcal__d.is-sel { box-shadow: inset 0 0 0 3px #fff; }
+.mcal__pr { position: absolute; right: -4px; top: -4px; width: 19px; height: 19px; border-radius: 50%; display: grid; place-items: center; background: #fbbf24; color: #1a1200; font-style: normal; }
+.cal-legend i.is-pr { background: #fbbf24; }
+.cal-legend i.is-sel { box-shadow: inset 0 0 0 2px #fff; }
+.ex-day { padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+.ex-day h4 { font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+.ex-day h4 small { font-size: 14px; color: var(--mu); font-weight: 500; }
+.ex-set { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--line); font-size: 15.5px; color: var(--tx); }
+.ex-day h4 + .ex-set { border-top: 0; }
+.ex-set__n { width: 76px; flex: none; color: var(--mu); font-size: 14px; }
+.ex-set__v b { font-weight: 700; }
+.ex-set__pr { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 750; color: #fbbf24; background: rgba(251, 191, 36, 0.14); padding: 3px 8px; border-radius: 999px; }
+.ex-cal__tap { font-size: 13px; color: var(--mu2); }
 .heat-legend { display: flex; gap: 14px; font-size: 12px; color: var(--mu); flex-wrap: wrap; }
 .heat-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .heat-legend i { width: 8px; height: 8px; border-radius: 50%; }
@@ -960,8 +1008,14 @@ a.mcal__d:active { transform: scale(0.92); }
 .meal-card { margin-top: 10px; padding: 4px 16px 14px; }
 .meal-card__head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
 .meal-card__head h2 { font-size: 17px; font-weight: 700; }
-.meal-card__head span { font-size: 14px; font-weight: 600; color: var(--mu); }
+.meal-card__head .tabular { font-size: 14px; font-weight: 600; color: var(--mu); }
+.meal-card__name { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--tx); text-align: left; min-width: 0; }
+.meal-card__name h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meal-card__name .i { color: var(--mu2); flex: none; }
+.meal-card__right { display: flex; align-items: center; gap: 10px; flex: none; }
+.meal-card__right .add-round { width: 44px; height: 44px; }
 .meal-card__add { margin-top: 6px; gap: 6px; }
+.meal-add { margin-top: 14px; min-height: 60px; gap: 6px; }
 .food-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--tx); text-align: left; }
 .food-row:active { background: rgba(255, 255, 255, 0.04); }
 .food-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -1077,6 +1131,9 @@ a.mcal__d:active { transform: scale(0.92); }
 .picker-row__name { font-size: 17px; font-weight: 550; }
 .picker-row__sub { font-size: 14px; color: var(--mu); white-space: nowrap; }
 .picker-row--new { justify-content: flex-start; color: var(--accent-text); }
+.picker-row--pr { min-height: 64px; }
+.picker-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.picker-row--pr .picker-row__sub { overflow: hidden; text-overflow: ellipsis; }
 .picker-hint { color: var(--mu); padding: 16px 4px; }
 
 .settings-title { font-size: 12px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--mu); margin-bottom: 10px; }

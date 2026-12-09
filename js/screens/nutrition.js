@@ -26,7 +26,12 @@ export const screen = {
     const body = h('div', { class: 'content' });
     body.append(dayCard(day));
     const entries = store.foodEntriesOn(day);
-    for (const meal of store.MEALS) body.append(mealCard(ctx, day, meal, entries.filter((e) => e.meal === meal.id)));
+    // Obroke si dodaš sama: "Obrok 1", "Obrok 2" …, ime se preimenuje s ✎.
+    for (const meal of store.mealsOn(day)) body.append(mealCard(ctx, day, meal, entries.filter((e) => e.meal === meal.id)));
+    body.append(h('button', {
+      class: 'btn btn--dashed btn--block meal-add', type: 'button',
+      onclick: () => { const m = store.addMeal(day); ctx.rerender(); if (m) openPicker(ctx, day, m.id); },
+    }, iconEl('plus', 18), 'Dodaj obrok'));
     root.append(body);
   },
 };
@@ -107,10 +112,16 @@ function qtyText(e) {
 
 function mealCard(ctx, day, meal, entries) {
   const kcal = entries.reduce((s, e) => s + store.entryTotals(e).kcal, 0);
+  const add = () => openPicker(ctx, day, meal.id);
   const card = h('section', { class: 'card meal-card' },
     h('div', { class: 'meal-card__head' },
-      h('h2', null, meal.label),
-      h('span', { class: 'tabular' }, entries.length ? `${fmt(Math.round(kcal), 0)} kcal` : '')));
+      h('button', { class: 'meal-card__name', type: 'button', 'aria-label': `Preimenuj ${meal.name}`, onclick: () => renameMeal(ctx, day, meal, entries.length) },
+        h('h2', null, meal.name), iconEl('note', 15)),
+      entries.length
+        ? h('span', { class: 'meal-card__right' },
+          h('span', { class: 'tabular' }, `${fmt(Math.round(kcal), 0)} kcal`),
+          h('button', { class: 'add-round', type: 'button', 'aria-label': `Dodaj hrano v ${meal.name}`, onclick: add }, iconEl('plus', 20)))
+        : null));
   for (const e of entries) {
     const x = store.entryTotals(e);
     card.append(h('button', {
@@ -122,11 +133,43 @@ function mealCard(ctx, day, meal, entries) {
       h('span', { class: 'food-row__sub' }, `${qtyText(e)}${x.protein >= 1 ? ` · B ${fmt(Math.round(x.protein), 0)} g` : ''}`)),
     h('span', { class: 'food-row__kcal tabular' }, fmt(Math.round(x.kcal), 0))));
   }
-  card.append(h('button', {
-    class: `btn ${entries.length ? 'btn--soft' : 'btn--dashed'} btn--block meal-card__add`, type: 'button',
-    onclick: () => openPicker(ctx, day, meal.id),
-  }, iconEl('plus', 18), entries.length ? 'Dodaj' : `Dodaj ${meal.add}`));
+  if (!entries.length) {
+    card.append(h('button', { class: 'btn btn--dashed btn--block meal-card__add', type: 'button', onclick: add }, iconEl('plus', 18), 'Dodaj hrano'));
+  }
   return card;
+}
+
+/** Ime obroka: polje in predlogi (dotik predloga takoj shrani). Tu se obrok tudi izbriše. */
+function renameMeal(ctx, day, meal, count) {
+  openSheet({
+    title: 'Ime obroka',
+    body: (close) => {
+      const input = h('input', { class: 'field', type: 'text', value: meal.name, autocomplete: 'off', 'aria-label': 'Ime obroka', enterkeyhint: 'done' });
+      const save = (name) => {
+        if (!String(name).trim()) { toast('Vpiši ime'); return; }
+        store.renameMeal(day, meal.id, name);
+        close(); ctx.rerender();
+      };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(input.value); });
+      const sugg = store.mealNameSuggestions().filter((n) => store.normalizeName(n) !== store.normalizeName(meal.name));
+      const remove = async () => {
+        if (count && !(await confirmSheet({
+          title: `Izbrišem "${meal.name}"?`,
+          message: `Izbrisana bo tudi hrana v njem (${count}). Takoj zatem lahko še razveljaviš.`,
+          confirmLabel: 'Izbriši', danger: true,
+        }))) return;
+        const snap = store.snapshot();
+        store.removeMeal(day, meal.id);
+        close(); ctx.rerender();
+        undoToast('Obrok izbrisan', () => { store.restore(snap); ctx.rerender(); });
+      };
+      return h('div', { class: 'stack' },
+        input,
+        sugg.length ? h('div', { class: 'chips' }, sugg.map((n) => h('button', { class: 'chip', type: 'button', onclick: () => save(n) }, n))) : null,
+        h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: () => save(input.value) }, 'Shrani'),
+        h('button', { class: 'btn btn--danger-ghost btn--block', type: 'button', onclick: remove }, iconEl('trash', 18), 'Izbriši obrok'));
+    },
+  });
 }
 
 // ---------- izbira živila ----------
@@ -137,13 +180,14 @@ function perText(food) {
 }
 
 function openPicker(ctx, day, mealId) {
-  const meal = store.MEALS.find((m) => m.id === mealId);
+  const meal = store.getMeal(day, mealId);
+  if (!meal) return;
   const hasRecent = store.recentFoods(1).length > 0;
   let tab = hasRecent ? 'recent' : 'all';
   let added = 0, addedKcal = 0;
 
   openSheet({
-    title: `Dodaj ${meal.to}`,
+    title: meal.name,
     tall: true,
     body: (closePicker) => {
       const status = h('p', { class: 'picker-status', hidden: true });
@@ -276,7 +320,8 @@ function openAmount({ food = null, entry = null, day, meal, onDone }) {
       const unitSeg = h('div', { class: 'segmented' });
       const quick = h('div', { class: 'chips' });
       const tiles = h('div', { class: 'nut-tiles' });
-      const mealSeg = h('div', { class: 'segmented' });
+      const dayMeals = store.mealsOn(day);
+      const mealSeg = h('div', { class: 'chips chips--scroll', hidden: dayMeals.length < 2 });
       const submit = h('button', { class: 'btn btn--primary btn--block', type: 'button' });
 
       const read = () => parseNum(input.value);
@@ -295,8 +340,7 @@ function openAmount({ food = null, entry = null, day, meal, onDone }) {
           tile(tot && fmt(tot.carbs, 1), 'OH', 'g'),
           tile(tot && fmt(tot.fat, 1), 'maščobe', 'g'));
         for (const b of quick.children) b.classList.toggle('is-on', b.dataset.unit === unit && Number(b.dataset.qty) === q);
-        const m = store.MEALS.find((x) => x.id === mealId);
-        submit.textContent = entry ? 'Shrani' : `Dodaj ${m.to}`;
+        submit.textContent = entry ? 'Shrani' : 'Dodaj';
         submit.disabled = !tot;
       };
 
@@ -337,11 +381,12 @@ function openAmount({ food = null, entry = null, day, meal, onDone }) {
         else setQty(Math.max(0.5, q < 1 || (q === 1 && dir < 0) ? q + dir * 0.5 : q + dir));
       };
 
-      for (const m of store.MEALS) {
+      // Kateri obrok: samo, če jih ima dan več (premik vnosa v drug obrok).
+      for (const m of dayMeals) {
         mealSeg.append(h('button', {
-          class: `segmented__btn${m.id === mealId ? ' is-on' : ''}`, type: 'button', dataset: { id: m.id },
+          class: `chip${m.id === mealId ? ' is-on' : ''}`, type: 'button', dataset: { id: m.id },
           onclick: () => { mealId = m.id; for (const b of mealSeg.children) b.classList.toggle('is-on', b.dataset.id === mealId); update(); },
-        }, m.id === 'snack' ? 'Prigrizek' : m.label));
+        }, m.name));
       }
 
       input.addEventListener('input', update);

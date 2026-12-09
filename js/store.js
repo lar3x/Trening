@@ -4,10 +4,13 @@ import { FOODS } from './foods.js';
 // SCHEMA_VERSION in dopolni migrate(), sicer posodobitev pobriše zgodovino.
 
 const KEY = 'gymapp';
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 6;
 // 2: vaja v treningu ima svoj zapisek (note); trening v teku zna urejati shranjenega (editingId).
 // 3: koraki (stepsEntries), en vnos na dan.
 // 4: prehrana: lastna živila (foods) in pojedeno (foodEntries).
+// 5: trening v teku ima pavzo (draft.pausedAt, draft.pausedSec).
+// 6: obroke si ustvariš sama (meals: { id, date, name }); vnos hrane kaže na obrok svojega dne.
+//    Stari obroki (breakfast, lunch …) postanejo obroki svojega dne z imeni Zajtrk, Kosilo ….
 
 export const SET_KINDS = ['normal', 'band', 'time', 'empty'];
 // Vrste iz stare aplikacije. Ob uvozu ostanejo, kot so (zgodovina se ne
@@ -69,6 +72,7 @@ function empty() {
     stepsEntries: [],
     foods: [],
     foodEntries: [],
+    meals: [],
     draft: null,
     legacy: null,
   };
@@ -182,6 +186,8 @@ function migrate(d) {
     .map((x) => ({ id: str(x.id) || newId(), date: x.date, steps: Math.round(num(x.steps)) }));
   out.foods = arr(d.foods).map(cleanFood).filter((f) => f.name);
   out.foodEntries = arr(d.foodEntries).map(cleanFoodEntry).filter(Boolean);
+  out.meals = arr(d.meals).map(cleanMeal).filter(Boolean);
+  ensureEntryMeals(out);
   out.draft = d.draft && typeof d.draft === 'object'
     ? {
         name: str(d.draft.name),
@@ -191,6 +197,8 @@ function migrate(d) {
         editingId: typeof d.draft.editingId === 'string' ? d.draft.editingId : null,
         repeatOf: typeof d.draft.repeatOf === 'string' ? d.draft.repeatOf : null,
         durationSec: num(d.draft.durationSec),
+        pausedAt: typeof d.draft.pausedAt === 'string' ? d.draft.pausedAt : null,
+        pausedSec: Math.max(0, num(d.draft.pausedSec) || 0),
       }
     : null;
   out.legacy = d.legacy ?? null;
@@ -412,6 +420,8 @@ export function startWorkout(name, templateId = null) {
     editingId: null,
     repeatOf: null,
     durationSec: null,
+    pausedAt: null,
+    pausedSec: 0,
   };
   persist();
   return data.draft;
@@ -443,6 +453,8 @@ export function repeatWorkout(id) {
     editingId: null,
     repeatOf: w.id,
     durationSec: null,
+    pausedAt: null,
+    pausedSec: 0,
   };
   persist();
   return data.draft;
@@ -461,6 +473,8 @@ export function editWorkout(id) {
     editingId: w.id,
     repeatOf: null,
     durationSec: w.durationSec,
+    pausedAt: null,
+    pausedSec: 0,
   };
   persist();
   return data.draft;
@@ -471,6 +485,28 @@ export function updateDraft(mutator) {
   if (!data.draft) return;
   mutator(data.draft);
   persist();
+}
+
+/** Koliko sekund trening teče: od začetka do zdaj (ali do pavze), brez časa na pavzi. */
+export function draftElapsedSec(d = data.draft, now = Date.now()) {
+  if (!d) return null;
+  const start = Date.parse(d.startedAt);
+  if (isNaN(start)) return null;
+  const end = d.pausedAt ? Date.parse(d.pausedAt) : now;
+  return (end - start) / 1000 - (d.pausedSec || 0);
+}
+
+/** Ustavi ali spet požene štoparico treninga v teku. */
+export function toggleDraftPause(now = Date.now()) {
+  updateDraft((d) => {
+    if (d.pausedAt) {
+      const p = Date.parse(d.pausedAt);
+      d.pausedSec = (d.pausedSec || 0) + (isNaN(p) ? 0 : Math.max(0, (now - p) / 1000));
+      d.pausedAt = null;
+    } else {
+      d.pausedAt = new Date(now).toISOString();
+    }
+  });
 }
 
 export function discardDraft() {
@@ -512,7 +548,7 @@ export function saveWorkout() {
     persist();
     return ok ? w : null;
   }
-  const elapsed = Math.round((Date.now() - started.getTime()) / 1000);
+  const elapsed = Math.round(draftElapsedSec(d));
   const w = {
     id: newId(),
     name: d.name,
@@ -918,14 +954,42 @@ export function hasStravaActivity(stravaId) {
 // Vnos (foodEntry) hrani vrednosti za 1 g ali 1 enoto (per), da zgodovina ostane,
 // tudi ko živilo popraviš ali izbrišeš.
 
-export const MEALS = [
-  { id: 'breakfast', label: 'Zajtrk', to: 'v zajtrk', add: 'zajtrk' },
-  { id: 'lunch', label: 'Kosilo', to: 'v kosilo', add: 'kosilo' },
-  { id: 'dinner', label: 'Večerja', to: 'v večerjo', add: 'večerjo' },
-  { id: 'snack', label: 'Prigrizki', to: 'med prigrizke', add: 'prigrizek' },
-];
+// Obroke si ustvariš sama, za vsak dan posebej ("Obrok 1", preimenuješ v "Zajtrk" …).
+// Obrok = { id, date, name, createdAt }; vnos hrane ima meal = id obroka svojega dne.
+// Obroki iz sheme 4–5 imajo id-je spodaj in dobijo ta imena (v tem vrstnem redu).
 // Funkcija (ne konstanta), ker jo migrate() kliče že ob nalaganju modula.
-function isMeal(m) { return m === 'breakfast' || m === 'lunch' || m === 'dinner' || m === 'snack'; }
+function oldMeals() { return [['breakfast', 'Zajtrk'], ['lunch', 'Kosilo'], ['dinner', 'Večerja'], ['snack', 'Prigrizki']]; }
+export const MEAL_SUGGESTIONS = ['Zajtrk', 'Malica', 'Kosilo', 'Po treningu', 'Večerja', 'Prigrizki'];
+
+function cleanMeal(m) {
+  m = m || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str(m.date))) return null;
+  return {
+    id: str(m.id) || newId(),
+    date: m.date,
+    name: str(m.name).trim().replace(/\s+/g, ' ') || 'Obrok',
+    createdAt: str(m.createdAt, new Date().toISOString()),
+  };
+}
+
+/** Vsak vnos hrane mora imeti obrok svojega dne; manjkajoče se ustvarijo (tudi stari breakfast, lunch …). */
+function ensureEntryMeals(d) {
+  const has = new Set(d.meals.map((m) => `${m.date}|${m.id}`));
+  const missing = new Map();
+  for (const e of d.foodEntries) {
+    const k = `${e.date}|${e.meal}`;
+    if (!has.has(k) && !missing.has(k)) missing.set(k, e);
+  }
+  const OLD = oldMeals();
+  const rank = (id) => { const i = OLD.findIndex(([x]) => x === id); return i < 0 ? 99 : i; };
+  const list = [...missing.values()].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : rank(a.meal) - rank(b.meal)));
+  list.forEach((e, i) => {
+    const old = OLD.find(([x]) => x === e.meal);
+    // createdAt po vrstnem redu, da Zajtrk ostane pred Kosilom.
+    const t = new Date(e.date + 'T00:00:00'); t.setSeconds(rank(e.meal) === 99 ? 50 + (i % 9) : rank(e.meal));
+    d.meals.push({ id: e.meal, date: e.date, name: old ? old[1] : 'Obrok', createdAt: t.toISOString() });
+  });
+}
 
 const BUILTIN_FOODS = FOODS.map(([code, name, kcal, protein, carbs, fat, label, grams]) => ({
   id: 'c' + code, name, base: 'g100', kcal, protein, carbs, fat,
@@ -961,7 +1025,7 @@ function cleanFoodEntry(e) {
   return {
     id: str(e.id) || newId(),
     date: e.date,
-    meal: isMeal(e.meal) ? e.meal : 'snack',
+    meal: str(e.meal) || 'snack',
     foodId: str(e.foodId),
     name: str(e.name) || 'Hrana',
     qty,
@@ -1024,7 +1088,7 @@ export function addFoodEntry({ date = todayIso(), meal, foodId, qty, unit = 'g' 
   const food = getFood(foodId);
   const q = num(qty);
   const per = food && foodPer(food, unit);
-  if (!food || !per || !(q > 0)) return null;
+  if (!food || !per || !(q > 0) || !getMeal(date, meal)) return null;
   const e = cleanFoodEntry({
     date, meal, foodId, name: food.name, qty: q, unit,
     unitLabel: food.unit ? food.unit.label : null, unitGrams: food.unit ? food.unit.grams : null, per,
@@ -1047,8 +1111,7 @@ export function updateFoodEntry(id, patch) {
     e.per = per;
   }
   if ('qty' in patch) { const q = num(patch.qty); if (!(q > 0)) return false; e.qty = q; }
-  if (isMeal(patch.meal)) e.meal = patch.meal;
-  if (patch.date && /^\d{4}-\d{2}-\d{2}$/.test(patch.date)) e.date = patch.date;
+  if (patch.meal && getMeal(e.date, patch.meal)) e.meal = patch.meal;
   persist();
   return true;
 }
@@ -1122,13 +1185,54 @@ export function removeFood(id) {
   persist();
 }
 
-/** Obrok, ki ga ura dneva najverjetneje pomeni. */
-export function mealForTime(d = new Date()) {
-  const m = d.getHours() * 60 + d.getMinutes();
-  if (m < 10 * 60 + 30) return 'breakfast';
-  if (m < 15 * 60) return 'lunch';
-  if (m >= 17 * 60 + 30 && m < 22 * 60) return 'dinner';
-  return 'snack';
+// ---------- obroki ----------
+
+/** Obroki dneva v vrstnem redu, kot so bili dodani. */
+export function mealsOn(day) {
+  return data.meals.filter((m) => m.date === day).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+}
+
+export function getMeal(day, id) {
+  return data.meals.find((m) => m.date === day && m.id === id) || null;
+}
+
+/** Nov obrok na koncu dneva; brez imena "Obrok N" (N = prva prosta številka od števila obrokov naprej). */
+export function addMeal(day, name = '') {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const list = mealsOn(day);
+  let n = list.length + 1;
+  const taken = new Set(list.map((m) => normalizeName(m.name)));
+  while (taken.has(normalizeName(`Obrok ${n}`))) n++;
+  const last = list.length ? Date.parse(list[list.length - 1].createdAt) : 0;
+  const m = cleanMeal({ id: newId(), date: day, name: String(name).trim() || `Obrok ${n}`, createdAt: new Date(Math.max(Date.now(), last + 1)).toISOString() });
+  data.meals.push(m);
+  persist();
+  return m;
+}
+
+export function renameMeal(day, id, name) {
+  const m = getMeal(day, id);
+  const n = String(name || '').trim().replace(/\s+/g, ' ');
+  if (!m || !n) return false;
+  m.name = n;
+  persist();
+  return true;
+}
+
+/** Izbriše obrok in hrano v njem. */
+export function removeMeal(day, id) {
+  data.meals = data.meals.filter((m) => !(m.date === day && m.id === id));
+  data.foodEntries = data.foodEntries.filter((e) => !(e.date === day && e.meal === id));
+  persist();
+}
+
+/** Predlogi za ime obroka: najprej imena, ki si jih uporabila zadnja (brez "Obrok N"), nato običajna. */
+export function mealNameSuggestions(limit = 8) {
+  const out = [], seen = new Set();
+  const add = (n) => { const k = normalizeName(n); if (!seen.has(k) && !/^obrok \d+$/.test(k)) { seen.add(k); out.push(n); } };
+  [...data.meals].sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : 0)).forEach((m) => add(m.name));
+  MEAL_SUGGESTIONS.forEach(add);
+  return out.slice(0, limit);
 }
 
 /** Dnevni cilji iz nastavitev; null pomeni, da cilja ni. */

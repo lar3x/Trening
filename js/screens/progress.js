@@ -1,16 +1,16 @@
-// Zaslon NAPREDEK: koledar, moč po vaji, cardio po tednih; arhiv treningov in vaj.
+// Zaslon NAPREDEK: koledar, zadnji PR-ji, gumba Statistika vaje (okno z izbiro vaje)
+// in Statistika cardia (#/napredek/cardio). Arhiv treningov je pod TRENING.
 import * as store from '../store.js';
 import {
-  h, header, iconButton, iconEl, openSheet, actionSheet, confirmSheet, promptSheet, toast,
-  fmt, fmtDay, fmtDate, fmtDateLong, fmtRelative, fmtDuration, plural, monthName, fmtDayShort, fmtDayMonth,
+  h, header, iconButton, iconEl, openSheet,
+  fmt, fmtRelative, fmtDuration, plural, monthName, fmtDayShort, fmtDayMonth,
 } from '../ui.js';
-import { lineChart, barChart, periodControl, filterPeriod } from '../chart.js';
+import { barChart, periodControl, PERIODS } from '../chart.js';
 import { openSettings } from '../settings.js';
 import { backHeader } from './archive.js';
 import { renderExerciseStats } from './exercise-stats.js';
 
 let period = '3m';
-let exerciseId = null;
 let cardioMetric = 'durationSec';
 
 export const screen = {
@@ -22,6 +22,7 @@ export const screen = {
     if (params[0] === 'arhiv') { location.replace('#/trening/' + params.map(encodeURIComponent).join('/')); return; }
     if (params[0] === 'vaje') return renderExercises(root, ctx);
     if (params[0] === 'vaja' && params[1]) return renderExerciseStats(root, ctx, params[1]);
+    if (params[0] === 'cardio') return renderCardioStats(root, ctx);
     return renderOverview(root, ctx);
   },
 };
@@ -33,28 +34,65 @@ function renderOverview(root, ctx) {
   const body = h('div', { class: 'content' });
 
   body.append(calendarCard(ctx));
-
-  // En izbirnik obdobja za vse grafe na zaslonu.
-  body.append(h('div', { class: 'section-head section-head--sticky' },
-    h('h2', { class: 'section-title' }, 'Obdobje'),
-    periodControl(period, (p) => { period = p; ctx.rerender(); })));
-
-  body.append(strengthCard(ctx));
-  body.append(cardioCard(ctx));
-
-  body.append(h('div', { class: 'list' },
-    h('a', { class: 'list-row', href: '#/trening/arhiv' },
-      iconEl('calendar', 20),
-      h('span', { class: 'list-row__main' }, h('span', { class: 'list-row__title' }, 'Arhiv treningov'),
-        h('span', { class: 'list-row__sub' }, `${store.listWorkouts().length} shranjenih`)),
-      iconEl('chevron', 20)),
-    h('a', { class: 'list-row', href: '#/napredek/vaje' },
-      iconEl('dumbbell', 20),
-      h('span', { class: 'list-row__main' }, h('span', { class: 'list-row__title' }, 'Vaje in rekordi'),
-        h('span', { class: 'list-row__sub' }, `${store.listExercises().length} vaj`)),
-      iconEl('chevron', 20))));
+  const prs = recentRecords();
+  if (prs) body.append(prs);
+  body.append(
+    statButton('dumbbell', 'Statistika vaje', 'PR in ocena 1RM za vsako vajo', () => pickExercise()),
+    statButton('pulse', 'Statistika cardia', 'km in čas po tednih in po vrstah', () => { location.hash = '#/napredek/cardio'; }));
 
   root.append(body);
+}
+
+/** "97,5 kg × 5"; pri vaji z lastno težo brez dodatne teže "6 pon". */
+function prText(pr, kg) {
+  return pr.weightKg ? `${fmt(pr.weightKg, 2)}${kg} × ${pr.reps}` : `${pr.reps} pon`;
+}
+
+function statButton(iconName, title, sub, onclick) {
+  return h('button', { class: 'card stat-btn', type: 'button', onclick },
+    h('span', { class: 'stat-btn__ic' }, iconEl(iconName, 22)),
+    h('span', { class: 'stat-btn__t' }, h('b', null, title), h('span', null, sub)),
+    iconEl('chevron', 20));
+}
+
+/** Zadnji trije rekordi (najtežja serija vaje), najnovejši prvi. Dotik odpre statistiko vaje. */
+function recentRecords() {
+  const list = store.trainedExercises()
+    .map((e) => ({ e, pr: store.personalRecord(e.id) }))
+    .filter((x) => x.pr)
+    .sort((a, b) => (a.pr.date < b.pr.date ? 1 : a.pr.date > b.pr.date ? -1 : 0))
+    .slice(0, 3);
+  if (!list.length) return null;
+  return h('div', null,
+    h('div', { class: 'section-head' }, h('h2', { class: 'section-title' }, 'Zadnji PR-ji')),
+    h('div', { class: 'card pr-list' }, list.map(({ e, pr }) => h('a', { class: 'pr-row', href: `#/napredek/vaja/${e.id}` },
+      h('span', { class: 'pr-row__ic' }, iconEl('trophy', 17)),
+      h('span', { class: 'pr-row__t' }, h('b', null, e.name), h('span', null, fmtRelative(pr.date))),
+      h('span', { class: 'pr-row__w tabular' }, prText(pr, ' kg'))))));
+}
+
+/** Okno z vajami (zadnja narejena prva); dotik odpre statistiko vaje. */
+function pickExercise() {
+  const trained = store.trainedExercises()
+    .map((e) => ({ ...e, last: store.lastDateFor(e.id) }))
+    .sort((a, b) => ((a.last || '') < (b.last || '') ? 1 : -1));
+  openSheet({
+    title: 'Statistika vaje',
+    tall: trained.length > 6,
+    body: (close) => trained.length
+      ? h('div', { class: 'picker-list' }, trained.map((e) => {
+        const pr = store.personalRecord(e.id);
+        return h('button', {
+          class: 'picker-row picker-row--pr', type: 'button',
+          onclick: () => { close(); location.hash = `#/napredek/vaja/${e.id}`; },
+        },
+        h('span', { class: 'picker-row__main' },
+          h('span', { class: 'picker-row__name' }, e.name),
+          h('span', { class: 'picker-row__sub' }, `${e.last ? `zadnjič ${fmtRelative(e.last)} · ` : ''}${e.sessions} ${plural(e.sessions, ['trening', 'treninga', 'treningi', 'treningov'])}`)),
+        pr ? h('span', { class: 'pr-chip tabular' }, prText(pr, '')) : null);
+      }))
+      : h('p', { class: 'sheet__text' }, 'Ko shraniš prvi trening, tu izbereš vajo in vidiš njen PR in oceno 1RM.'),
+  });
 }
 
 const MONTHS_LOC = ['januarju', 'februarju', 'marcu', 'aprilu', 'maju', 'juniju', 'juliju', 'avgustu', 'septembru', 'oktobru', 'novembru', 'decembru'];
@@ -62,7 +100,7 @@ let monthOffset = 0;   // 0 = ta mesec, -1 = prejšnji …
 
 /**
  * Koledar meseca: rdeč krog = dan s treningom (povezava na trening v arhivu),
- * obroč = cardio, obris = danes. Zgoraj niz tednov ter treningi in cardio v mesecu.
+ * obroč = cardio, obris = danes. Pod imenom meseca niz tednov.
  */
 function calendarCard(ctx) {
   const today = store.todayIso();
@@ -86,9 +124,6 @@ function calendarCard(ctx) {
   const cardioCount = store.cardioTotals(from, to).count;
   const streak = store.weekStreak();
 
-  const stat = (value, label, hi = false) => h('div', { class: `cal-stat${hi ? ' cal-stat--hi' : ''}` },
-    h('b', { class: 'tabular' }, String(value)), h('span', null, label));
-
   const grid = h('div', { class: 'mcal' },
     ['P', 'T', 'S', 'Č', 'P', 'S', 'N'].map((x) => h('span', { class: 'mcal__wd', 'aria-hidden': 'true' }, x)));
   const lead = (first.getDay() + 6) % 7;
@@ -107,12 +142,12 @@ function calendarCard(ctx) {
   const go = (delta) => { monthOffset += delta; ctx.rerender(); };
   const title = `${monthName(m).charAt(0).toUpperCase()}${monthName(m).slice(1)} ${y}`;
   return h('section', { class: 'card card--glow card--pad cal-card' },
-    h('div', { class: 'cal-stats' },
-      stat(streak, `${plural(streak, ['teden', 'tedna', 'tedni', 'tednov'])} zapored`, true),
-      stat(trainings, `${plural(trainings, ['trening', 'treninga', 'treningi', 'treningov'])} v ${MONTHS_LOC[m]}`),
-      stat(cardioCount, `cardio v ${MONTHS_LOC[m]}`)),
     h('div', { class: 'month-head' },
-      h('h3', null, title),
+      h('div', null,
+        h('h3', null, title),
+        h('p', { class: 'month-head__sub' }, streak
+          ? `${streak} ${plural(streak, ['teden', 'tedna', 'tedni', 'tednov'])} zapored`
+          : `${trainings} ${plural(trainings, ['trening', 'treninga', 'treningi', 'treningov'])} · ${cardioCount} cardio`)),
       h('div', { class: 'month-head__nav' },
         h('button', { class: 'month-head__btn', type: 'button', 'aria-label': 'Prejšnji mesec', onclick: () => go(-1) }, iconEl('back', 18)),
         h('button', { class: 'month-head__btn', type: 'button', 'aria-label': 'Naslednji mesec', disabled: monthOffset >= 0 ? true : null, onclick: () => go(1) }, iconEl('chevron', 18)))),
@@ -123,64 +158,74 @@ function calendarCard(ctx) {
       h('span', null, h('i', { class: 'is-today' }), 'danes')));
 }
 
-function strengthCard(ctx) {
-  const trained = store.trainedExercises();
-  const card = h('section', { class: 'card card--pad' });
-  const head = h('div', { class: 'card-head' },
-    h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('chart', 16)), h('h2', { class: 'card-title' }, 'Moč')));
-  card.append(head);
-  if (!trained.length) {
-    card.append(h('p', { class: 'hint' }, 'Ko shraniš prvi trening, tu izbereš vajo in vidiš, kako raste ocena največje teže (1RM).'));
-    return card;
-  }
-  if (!exerciseId || !trained.some((e) => e.id === exerciseId)) {
-    // Najpogostejša vaja, ki ima graf (elastika in čas ga nimata).
-    const bySessions = [...trained].sort((a, b) => b.sessions - a.sessions);
-    exerciseId = (bySessions.find((e) => store.strengthSeries(e.id).points.length) || bySessions[0]).id;
-  }
-  const ex = store.getExercise(exerciseId);
-  head.append(h('a', { class: 'pill-btn pill-btn--quiet', href: `#/napredek/vaja/${ex.id}` }, 'Podrobno'));
+// ---------------------------------------------------------------------------
+// Statistika cardia
+// ---------------------------------------------------------------------------
 
-  card.append(h('button', {
-    class: 'select', type: 'button', 'aria-haspopup': 'dialog',
-    onclick: () => pickExercise(ctx, trained),
-  }, h('span', null, ex.name), iconEl('down', 18)));
+function renderCardioStats(root, ctx) {
+  root.append(backHeader('Statistika cardia', '#/napredek'));
+  const body = h('div', { class: 'content' });
+  root.append(body);
+  if (!store.listCardio().length) {
+    body.append(h('p', { class: 'muted-note' }, 'Ko vpišeš prvi cardio, se tu pokažejo kilometri in čas po tednih.'));
+    return;
+  }
+  body.append(periodControl(period, (p) => { period = p; ctx.rerender(); }));
 
-  const { points, needsBodyweight } = store.strengthSeries(exerciseId);
-  const pr = store.personalRecord(exerciseId);
-  if (pr) {
-    card.append(h('div', { class: 'pr' },
-      iconEl('trophy', 20),
-      h('span', null, 'Rekord ', h('strong', { class: 'tabular' }, `${fmt(pr.weightKg, 2)} kg × ${pr.reps}`)),
-      h('span', { class: 'pr__date' }, fmtDay(pr.date))));
-  }
-  if (needsBodyweight && !points.length) {
-    card.append(h('p', { class: 'hint' }, 'To je vaja z lastno težo. Vpiši telesno težo na zaslonu Telo, da se graf lahko izriše.'));
-    return card;
-  }
-  const shown = filterPeriod(points, period);
-  card.append(lineChart(shown, { unit: 'kg', digits: 1, minSpan: 4, empty: 'V tem obdobju te vaje ni bilo.' }));
-  card.append(h('p', { class: 'hint' }, 'Ocena 1RM iz najboljše serije na trening. Štejejo samo navadni seti.'));
-  return card;
+  const today = store.todayIso();
+  const p = PERIODS.find((x) => x.id === period);
+  const from = p && p.days ? store.shiftDay(today, -p.days) : '0000-01-01';
+  const list = store.listCardio().filter((c) => c.date >= from && c.date <= today);
+  const t = store.cardioTotals(from, today);
+
+  const stat = (v, unit, label, hi) => h('div', { class: `cal-stat${hi ? ' cal-stat--hi' : ''}` },
+    h('b', { class: 'tabular' }, v, unit ? h('small', null, ` ${unit}`) : null), h('span', null, label));
+  body.append(h('div', { class: 'cal-stats' },
+    stat(fmt(t.distanceKm || 0, 1), 'km', 'skupaj', true),
+    stat(...hoursMin(t.durationSec), 'čas'),
+    stat(String(t.count), null, plural(t.count, ['aktivnost', 'aktivnosti', 'aktivnosti', 'aktivnosti']))));
+
+  body.append(cardioCard(ctx));
+  body.append(byTypeCard(list));
 }
 
-function pickExercise(ctx, trained) {
-  openSheet({
-    title: 'Izberi vajo',
-    tall: true,
-    body: (close) => h('div', { class: 'picker-list' }, trained.map((e) => h('button', {
-      class: `picker-row${e.id === exerciseId ? ' is-on' : ''}`, type: 'button',
-      onclick: () => { exerciseId = e.id; close(); ctx.rerender(); },
-    }, h('span', { class: 'picker-row__name' }, e.name),
-    h('span', { class: 'picker-row__sub' }, `${e.sessions} ${plural(e.sessions, ['trening', 'treninga', 'treningi', 'treningov'])}`)))),
-  });
+/** 10380 s → ['2:53', 'h']; 2700 s → ['45', 'min']. */
+function hoursMin(sec) {
+  const m = Math.round((sec || 0) / 60);
+  return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'h'];
+}
+
+/** Po vrstah v obdobju: kolikokrat, km, čas in najdaljša razdalja. */
+function byTypeCard(list) {
+  const map = new Map();
+  for (const c of list) {
+    const k = store.normalizeName(c.type);
+    const x = map.get(k) || { name: c.type, n: 0, km: 0, sec: 0, maxKm: 0 };
+    x.n++; x.km += c.distanceKm || 0; x.sec += c.durationSec || 0;
+    if ((c.distanceKm || 0) > x.maxKm) x.maxKm = c.distanceKm;
+    map.set(k, x);
+  }
+  const rows = [...map.values()].sort((a, b) => b.n - a.n);
+  const card = h('section', { class: 'card card--pad' },
+    h('div', { class: 'card-head' },
+      h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('layers', 16)), h('h2', { class: 'card-title' }, 'Po vrstah'))));
+  if (!rows.length) { card.append(h('p', { class: 'hint' }, 'V tem obdobju ni vnosov.')); return card; }
+  card.append(h('div', null, rows.map((x) => {
+    const parts = [`${x.n}-krat`];
+    if (x.km) parts.push(`${fmt(x.km, 1)} km`);
+    if (x.sec) parts.push(fmtDuration(x.sec));
+    return h('div', { class: 'type-row' },
+      h('span', { class: 'type-row__t' }, h('b', null, x.name), h('span', null, parts.join(' · '))),
+      x.maxKm ? h('span', { class: 'type-row__best' }, h('small', null, 'najdlje'), h('b', { class: 'tabular' }, `${fmt(x.maxKm, 1)} km`)) : null);
+  })));
+  return card;
 }
 
 function cardioCard(ctx) {
   const card = h('section', { class: 'card card--pad' });
   const metrics = [['durationSec', 'Čas'], ['distanceKm', 'km'], ['kcal', 'kcal']];
   card.append(h('div', { class: 'card-head' },
-    h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('pulse', 16)), h('h2', { class: 'card-title' }, 'Cardio')),
+    h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('pulse', 16)), h('h2', { class: 'card-title' }, 'Po tednih')),
     h('div', { class: 'segmented segmented--small' }, metrics.map(([id, label]) => h('button', {
       class: `segmented__btn${cardioMetric === id ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(cardioMetric === id),
       onclick: () => { cardioMetric = id; ctx.rerender(); },
@@ -242,7 +287,7 @@ function renderExercises(root, ctx) {
         h('span', { class: 'list-row__main' },
           h('span', { class: 'list-row__title' }, ex.name),
           h('span', { class: 'list-row__sub' }, last ? `zadnjič ${fmtRelative(last)}` : 'še ni v zgodovini')),
-        pr ? h('span', { class: 'pr-chip tabular' }, `${fmt(pr.weightKg, 2)} × ${pr.reps}`) : null,
+        pr ? h('span', { class: 'pr-chip tabular' }, prText(pr, '')) : null,
         iconEl('chevron', 18));
     })));
   }

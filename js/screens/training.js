@@ -6,7 +6,7 @@ import {
 } from '../ui.js';
 import { icon } from '../icons.js';
 import { openSettings } from '../settings.js';
-import { renderArchive, renderWorkoutDetail, repeatButton, workoutSub } from './archive.js';
+import { renderArchive, renderWorkoutDetail } from './archive.js';
 
 export const BAND_INFO = {
   yellow: { name: 'Rumena' },
@@ -56,8 +56,6 @@ function renderHome(root, ctx) {
     if (a.lastDate && b.lastDate) return a.lastDate < b.lastDate ? -1 : 1;
     return a.lastDate ? -1 : b.lastDate ? 1 : 0;
   });
-  const recent = store.listWorkouts().slice(0, 3);
-
   root.append(pageHeader({ title: greeting(), right: [iconButton('gear', 'Nastavitve', openSettings)] }));
 
   const startNew = async () => {
@@ -72,16 +70,13 @@ function renderHome(root, ctx) {
   };
 
   const body = h('div', { class: 'content' });
-  body.append(weekCard(), h('div', { class: 'fade-sep', 'aria-hidden': 'true' }));
+  body.append(weekCard());
 
   if (templates.length) {
     body.append(
       h('div', { class: 'section-head' },
-        h('h2', { class: 'section-title' }, 'Začni trening'),
-        h('div', { class: 'section-head__actions' },
-          // Iz arhiva se trening ponovi z enim dotikom.
-          h('a', { class: 'pill-btn pill-btn--quiet', href: '#/trening/arhiv' }, 'Arhiv'),
-          h('button', { class: 'pill-btn', type: 'button', onclick: startNew }, iconEl('plus', 18), 'Nov'))),
+        h('h2', { class: 'section-title' }, 'Trening'),
+        h('button', { class: 'pill-btn', type: 'button', onclick: startNew }, iconEl('plus', 18), 'Nov')),
       h('div', { class: 'list' }, templates.map((t, i) => templateRow(ctx, t, i === 0))),
     );
   } else {
@@ -92,17 +87,9 @@ function renderHome(root, ctx) {
       h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: startNew }, iconEl('plus', 20), 'Nov trening')));
   }
 
-  if (recent.length) {
-    body.append(
-      h('div', { class: 'section-head' },
-        h('h2', { class: 'section-title' }, 'Zadnji treningi'),
-        h('a', { class: 'link', href: '#/trening/arhiv' }, 'Vsi')),
-      h('div', { class: 'list' }, recent.map((w) => h('div', { class: 'list-row-wrap' },
-        h('a', { class: 'list-row', href: `#/trening/arhiv/${w.id}` },
-          h('span', { class: 'list-row__main' },
-            h('span', { class: 'list-row__title' }, w.name),
-            h('span', { class: 'list-row__sub' }, `${fmtRelative(w.date)} · ${workoutSub(w)}`))),
-        repeatButton(w)))));
+  // Pretekli treningi (in Ponovi) so v arhivu.
+  if (store.listWorkouts().length) {
+    body.append(h('a', { class: 'btn btn--soft btn--quiet btn--block home-archive', href: '#/trening/arhiv' }, iconEl('calendar', 18), 'Arhiv treningov'));
   }
 
   root.append(body);
@@ -110,30 +97,23 @@ function renderHome(root, ctx) {
 
 const WEEK_LETTERS = ['P', 'T', 'S', 'Č', 'P', 'S', 'N'];
 
-/** Kartica tedna: število in trajanje treningov, niz tednov, dnevi s treningom. Dotik odpre Napredek. */
+/** Kartica tedna v eni vrstici: treningi ta teden, niz tednov, dnevi s treningom. Dotik odpre Napredek. */
 function weekCard() {
   const today = store.todayIso();
   const from = store.weekStart(today);
   const to = store.shiftDay(from, 6);
   const week = store.listWorkouts().filter((w) => { const d = store.dayOf(w.date); return d >= from && d <= to; });
   const n = week.length;
-  const sec = week.reduce((sum, w) => sum + (w.durationSec || 0), 0);
   const days = new Set(week.map((w) => store.dayOf(w.date)));
   const streak = store.weekStreak();
   const trainings = plural(n, ['trening', 'treninga', 'treningi', 'treningov']);
+  const sub = streak ? `${streak} ${plural(streak, ['teden', 'tedna', 'tedni', 'tednov'])} zapored` : 'ta teden';
 
-  return h('a', { class: 'card card--glow week-card', href: '#/napredek', 'aria-label': `Ta teden ${n} ${trainings}. Odpri napredek.` },
-    h('div', { class: 'week-card__top' },
-      h('div', null,
-        h('p', { class: 'week-card__label' }, 'Ta teden'),
-        h('p', { class: 'week-card__big tabular' }, `${n} `, h('span', null, `${trainings}${sec ? ' · ' + fmtDuration(sec) : ''}`))),
-      streak ? h('span', { class: 'streak-pill' }, iconEl('flame', 14), `${streak} ${plural(streak, ['teden', 'tedna', 'tedni', 'tednov'])}`) : null),
-    h('div', { class: 'week-strip', 'aria-hidden': 'true' }, WEEK_LETTERS.map((letter, i) => {
+  return h('a', { class: 'card card--glow week-card', href: '#/napredek', 'aria-label': `Ta teden ${n} ${trainings}, ${sub}. Odpri napredek.` },
+    h('div', { class: 'week-card__txt' }, h('b', { class: 'tabular' }, `${n} ${trainings}`), h('small', null, sub)),
+    h('div', { class: 'week-dots', 'aria-hidden': 'true' }, WEEK_LETTERS.map((letter, i) => {
       const d = store.shiftDay(from, i);
-      const done = days.has(d);
-      return h('div', { class: `week-day${done ? ' is-done' : ''}${d === today ? ' is-today' : ''}` },
-        h('i', { html: done ? icon('check', 15) : null }, done ? null : String(Number(d.slice(8)))),
-        letter);
+      return h('i', { class: `${days.has(d) ? 'is-done' : ''}${d === today ? ' is-today' : ''}` }, letter);
     })));
 }
 
@@ -179,14 +159,25 @@ function renderWorkout(root, ctx, draft) {
 
   // --- glava ---
   // Pri urejanju shranjenega treninga štoparica ne teče; pokaže se shranjeno trajanje.
-  const timer = h('span', { class: 'chip chip--static chip--live' }, iconEl('timer', 16), h('strong', { class: 'tabular' }, ''));
+  // Sicer je ura gumb: dotik jo ustavi (posivi se) in spet požene.
+  const timer = editing
+    ? h('span', { class: 'chip chip--static chip--live' }, iconEl('timer', 16), h('strong', { class: 'tabular' }, ''))
+    : h('button', { class: 'chip chip--live chip--timer', type: 'button', onclick: () => { store.toggleDraftPause(); paintTimer(); } },
+      h('span', { class: 'i' }), h('strong', { class: 'tabular' }, ''));
   const tick = () => {
-    const sec = (Date.now() - started.getTime()) / 1000;
-    timer.lastChild.textContent = sec >= 0 && sec < 12 * 3600 ? fmtClock(sec) : '—';
+    const sec = store.draftElapsedSec(store.getDraft());
+    timer.lastChild.textContent = sec != null && sec >= 0 && sec < 12 * 3600 ? fmtClock(sec) : '—';
+  };
+  const paintTimer = () => {
+    const paused = !!(store.getDraft() && store.getDraft().pausedAt);
+    timer.classList.toggle('is-paused', paused);
+    timer.firstChild.innerHTML = icon(paused ? 'play' : 'pause', 16);
+    timer.setAttribute('aria-label', paused ? 'Štoparica je ustavljena. Nadaljuj.' : 'Ustavi štoparico');
+    tick();
   };
   let interval = null;
   if (editing) timer.lastChild.textContent = draft.durationSec ? fmtDuration(draft.durationSec) : '—';
-  else { tick(); interval = setInterval(tick, 1000); }
+  else { paintTimer(); interval = setInterval(tick, 1000); }
 
   const dateInput = h('input', {
     type: 'date', class: 'chip__overlay', 'aria-label': 'Datum treninga',

@@ -76,8 +76,7 @@ export const screen = {
       h('div', { class: 'entry-card__row' },
         h('label', { class: 'big-field' }, input, h('span', { class: 'big-field__unit' }, unit)),
         h('button', { class: 'btn btn--primary', type: 'button', onclick: save }, 'Shrani')),
-      date,
-      h('p', { class: 'hint' }, 'En vnos na dan. Ponoven vpis istega dne prejšnjega popravi.')));
+      date));
 
     // Graf sam pokaže zadnjo vrednost in spremembo od začetka obdobja.
     const shown = filterPeriod(entries, period);
@@ -166,8 +165,7 @@ function renderSteps(body, ctx) {
     h('div', { class: 'entry-card__row' },
       h('label', { class: 'big-field' }, input, h('span', { class: 'big-field__unit' }, 'korakov')),
       h('button', { class: 'btn btn--primary', type: 'button', onclick: save }, 'Shrani')),
-    date,
-    h('p', { class: 'hint' }, 'Številko prepiši iz aplikacije Zdravje. En vnos na dan; nov vpis istega dne prejšnjega popravi.')));
+    date));
 
   // zadnjih 14 dni
   const byDay = new Map(entries.map((e) => [e.date, e.steps]));
