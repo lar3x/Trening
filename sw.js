@@ -1,7 +1,7 @@
 // Service worker: aplikacija dela brez interneta.
 // Ob vsaki spremembi kode dvigni CACHE, sicer telefon servira staro različico.
 // Vsako novo datoteko dopiši v FILES.
-const CACHE = 'trening-v9';
+const CACHE = 'trening-v10';
 const FILES = [
   './',
   './index.html',

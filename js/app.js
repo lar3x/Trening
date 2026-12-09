@@ -59,6 +59,12 @@ applyAccent();
 buildTabbar();
 if (!location.hash) history.replaceState(null, '', '#/trening');
 // Nastavitve (npr. višina) javijo spremembo, ki vpliva na prikaz.
+// Brez povečave z dvema prstoma: Safari meta user-scalable=no ne upošteva vedno, kretnje pa se dajo ustaviti.
+for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
 window.addEventListener('app:rerender', () => render({ keepScroll: true }));
 window.addEventListener('hashchange', (e) => {
   // Podzasloni (npr. statistika vaje) vedo, kam vodi "nazaj".

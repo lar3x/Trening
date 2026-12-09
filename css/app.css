@@ -56,6 +56,9 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* Zaslon se ne povečuje (ne z dvojnim dotikom ne z dvema prstoma); drsenje ostane. */
+html, body { touch-action: pan-x pan-y; }
+button, a, input, label { touch-action: manipulation; }
 
 html, body { height: 100%; height: 100dvh; }
 
@@ -1112,6 +1115,10 @@ button.mcal__d:active { transform: scale(0.92); }
 .action:active { background: rgba(255, 255, 255, 0.08); }
 .action .i { color: var(--mu); }
 .action__label { flex: 1; min-width: 0; }
+.action--row { cursor: default; }
+.action--row:active { background: none; }
+.action__label small { display: block; font-size: 13px; color: var(--mu); font-weight: 500; }
+.color-dot { width: 22px; height: 22px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
 .action__hint { font-size: 13px; color: var(--mu); text-align: right; max-width: 42%; line-height: 1.25; }
 .action--danger { color: var(--danger); }
 .action--danger .i { color: var(--danger); }

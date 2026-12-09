@@ -209,8 +209,7 @@ function renderSteps(body, ctx) {
           h('span', null, `${last.date === today ? 'danes' : fmtRelative(last.date)}${lastEn && lastEn.km ? ` · ${fmt(lastEn.km, 1)} km` : ''}`)),
         h('div', { class: 'cal-stat' },
           h('b', { class: 'tabular' }, `${fmt(avg, 0)} kcal`),
-          h('span', null, 'povprečje 7 dni'))),
-      h('p', { class: 'hint' }, `Ocena: 1000 korakov ≈ 40 kcal pri 70 kg, za tvojo težo sorazmerno. Razdalja se pokaže, če v nastavitvah vpišeš višino. Ne prišteje se k cardiu, da hoja s Strave ni štela dvakrat.`)));
+          h('span', null, 'povprečje 7 dni')))));
   }
 
   if (entries.length) {

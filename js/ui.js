@@ -177,14 +177,17 @@ function enableDragToDismiss(panel, handles, close) {
 }
 
 /** Seznam dejanj v oknu. actions: [{ label, icon, danger, onSelect, hint }] */
-export function actionSheet(title, actions) {
+/** Okno z dejanji. onCancel se pokliče, če ga zapreš brez izbire. */
+export function actionSheet(title, actions, onCancel = null) {
+  let chosen = false;
   openSheet({
     title,
+    onClose: () => { if (!chosen && onCancel) onCancel(); },
     body: (close) => h('div', { class: 'action-list' },
       actions.filter(Boolean).map((a) => h('button', {
         class: `action${a.danger ? ' action--danger' : ''}`,
         type: 'button',
-        onclick: () => { close(); a.onSelect(); },
+        onclick: () => { chosen = true; close(); a.onSelect(); },
       },
       a.icon ? iconEl(a.icon, 20) : null,
       h('span', { class: 'action__label' }, a.label),
@@ -258,7 +261,7 @@ export function toast(message, action = null) {
   toastEl.classList.toggle('has-action', !!action);
   toastEl.classList.add('is-on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hide, action ? 7000 : 2200);
+  toastTimer = setTimeout(hide, 2000);
 }
 
 /** Obvestilo po brisanju: undo() vrne podatke (store.restore) in izriše zaslon. */

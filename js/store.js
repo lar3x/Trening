@@ -4,13 +4,14 @@ import { FOODS } from './foods.js';
 // SCHEMA_VERSION in dopolni migrate(), sicer posodobitev pobriše zgodovino.
 
 const KEY = 'gymapp';
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 // 2: vaja v treningu ima svoj zapisek (note); trening v teku zna urejati shranjenega (editingId).
 // 3: koraki (stepsEntries), en vnos na dan.
 // 4: prehrana: lastna živila (foods) in pojedeno (foodEntries).
 // 5: trening v teku ima pavzo (draft.pausedAt, draft.pausedSec).
 // 6: obroke si ustvariš sama (meals: { id, date, name }); vnos hrane kaže na obrok svojega dne.
 //    Stari obroki (breakfast, lunch …) postanejo obroki svojega dne z imeni Zajtrk, Kosilo ….
+// 7: predlogo (trening na začetni strani) se da skriti (template.hidden); zgodovina ostane.
 
 export const SET_KINDS = ['normal', 'band', 'time', 'empty'];
 // Vrste iz stare aplikacije. Ob uvozu ostanejo, kot so (zgodovina se ne
@@ -159,6 +160,7 @@ function migrate(d) {
     name: str(t.name),
     exerciseIds: arr(t.exerciseIds).filter((x) => typeof x === 'string'),
     updatedAt: str(t.updatedAt, new Date().toISOString()),
+    hidden: !!t.hidden,
   }));
   out.workouts = arr(d.workouts).map((w) => ({
     id: str(w.id) || newId(),
@@ -372,6 +374,18 @@ export function listTemplates() {
   });
 }
 
+/** Skrije predlogo z začetne strani ali jo spet pokaže. Treningi in statistika ostanejo. */
+export function setTemplateHidden(id, hidden) {
+  const t = getTemplate(id);
+  if (!t) return false;
+  t.hidden = !!hidden;
+  persist();
+  return true;
+}
+
+/** Predloga s tem imenom (tudi skrita) ali null. */
+export function templateByName(name) { return findTemplateByName(name); }
+
 export function removeTemplate(id) {
   data.templates = data.templates.filter((t) => t.id !== id);
   persist();
@@ -402,9 +416,12 @@ export function workoutNameSuggestions() {
 
 export function getDraft() { return data.draft; }
 
-/** Začne trening. Iz predloge prinese vaje in toliko praznih serij, kot jih je bilo zadnjič. */
-export function startWorkout(name, templateId = null) {
-  const t = templateId ? data.templates.find((x) => x.id === templateId) : findTemplateByName(name);
+/**
+ * Začne trening. Iz predloge prinese vaje in toliko praznih serij, kot jih je bilo zadnjič.
+ * fresh: brez vaj iz predloge z istim imenom (ob shranjevanju jo nove vaje nadomestijo).
+ */
+export function startWorkout(name, templateId = null, { fresh = false } = {}) {
+  const t = fresh ? null : templateId ? data.templates.find((x) => x.id === templateId) : findTemplateByName(name);
   const exercises = [];
   if (t) {
     for (const exerciseId of t.exerciseIds) {
@@ -561,9 +578,11 @@ export function saveWorkout() {
   // Predloga dobi vse vaje, tudi tiste brez serij: naslednjič naj se spet ponudijo.
   let t = findTemplateByName(d.name);
   if (!t) {
-    t = { id: newId(), name: d.name, exerciseIds: [], updatedAt: '' };
+    t = { id: newId(), name: d.name, exerciseIds: [], updatedAt: '', hidden: false };
     data.templates.push(t);
   }
+  // Kdor trening spet naredi, ga ni opustil: skrita predloga se pokaže.
+  t.hidden = false;
   t.exerciseIds = d.exercises.map((e) => e.exerciseId);
   t.updatedAt = new Date().toISOString();
   w.templateId = t.id;
@@ -913,6 +932,9 @@ export function addCardio(entry) {
   const c = cleanCardio({ ...entry, id: newId() });
   if (c.durationSec == null && c.distanceKm == null && c.kcal == null) return null;
   data.cardioEntries.push(c);
+  // Vnos skrite vrste jo spet pokaže (kot shranjen trening skrito predlogo).
+  const hidden = arr(data.settings.hiddenCardioTypes);
+  if (hidden.includes(normalizeName(c.type))) data.settings.hiddenCardioTypes = hidden.filter((x) => x !== normalizeName(c.type));
   persist();
   return c;
 }
@@ -940,6 +962,19 @@ export function cardioTypes() {
     counts.set(key, cur);
   }
   return [...counts.values()].sort((a, b) => b.n - a.n).map((x) => x.name);
+}
+
+/** Skrite vrste cardia (v nastavitvah, po normaliziranem imenu): ni jih na zaslonu Cardio, vnosi ostanejo. */
+export function isCardioTypeHidden(name) {
+  return arr(data.settings.hiddenCardioTypes).includes(normalizeName(name));
+}
+
+export function setCardioTypeHidden(name, hidden) {
+  const k = normalizeName(name);
+  const list = arr(data.settings.hiddenCardioTypes).filter((x) => x !== k);
+  if (hidden) list.push(k);
+  data.settings.hiddenCardioTypes = list;
+  persist();
 }
 
 /** Ali je aktivnost s Strave že uvožena (da se ne podvoji). */

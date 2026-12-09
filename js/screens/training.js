@@ -52,7 +52,7 @@ export const screen = {
 
 function renderHome(root, ctx) {
   // Najprej predloga, ki je nisi delala najdlje (njen gumb je v barvi); nikoli narejene na koncu.
-  const templates = store.listTemplates().sort((a, b) => {
+  const templates = store.listTemplates().filter((t) => !t.hidden).sort((a, b) => {
     if (a.lastDate && b.lastDate) return a.lastDate < b.lastDate ? -1 : 1;
     return a.lastDate ? -1 : b.lastDate ? 1 : 0;
   });
@@ -65,6 +65,21 @@ function renderHome(root, ctx) {
       confirmLabel: 'Začni',
     });
     if (name == null) return;
+    // Skrit trening z istim imenom: pokaži ga ali začni na novo (nove vaje ga ob shranjevanju nadomestijo).
+    const hidden = name && store.templateByName(name);
+    if (hidden && hidden.hidden) {
+      const choice = await new Promise((resolve) => {
+        actionSheet(`"${hidden.name}" je skrit`, [
+          { label: 'Pokaži ga in začni', icon: 'play', hint: 'iste vaje kot prej', onSelect: () => resolve('show') },
+          { label: 'Začni nov trening', icon: 'plus', hint: 'brez starih vaj', onSelect: () => resolve('new') },
+        ], () => resolve(null));
+      });
+      if (!choice) return;
+      if (choice === 'show') { store.setTemplateHidden(hidden.id, false); store.startWorkout(hidden.name, hidden.id); }
+      else store.startWorkout(hidden.name, null, { fresh: true });
+      ctx.rerender();
+      return;
+    }
     store.startWorkout(name || 'Trening');
     ctx.rerender();
   };
@@ -105,11 +120,10 @@ function weekCard() {
   const week = store.listWorkouts().filter((w) => { const d = store.dayOf(w.date); return d >= from && d <= to; });
   const n = week.length;
   const days = new Set(week.map((w) => store.dayOf(w.date)));
-  const streak = store.weekStreak();
   const trainings = plural(n, ['trening', 'treninga', 'treningi', 'treningov']);
-  const sub = streak ? `${streak} ${plural(streak, ['teden', 'tedna', 'tedni', 'tednov'])} zapored` : 'ta teden';
+  const sub = 'ta teden';
 
-  return h('a', { class: 'card card--glow week-card', href: '#/napredek', 'aria-label': `Ta teden ${n} ${trainings}, ${sub}. Odpri napredek.` },
+  return h('a', { class: 'card card--glow week-card', href: '#/napredek', 'aria-label': `Ta teden ${n} ${trainings}. Odpri napredek.` },
     h('div', { class: 'week-card__txt' }, h('b', { class: 'tabular' }, `${n} ${trainings}`), h('small', null, sub)),
     h('div', { class: 'week-dots', 'aria-hidden': 'true' }, WEEK_LETTERS.map((letter, i) => {
       const d = store.shiftDay(from, i);
@@ -133,6 +147,11 @@ function templateRow(ctx, t, first) {
     iconButton('more', `Možnosti za ${t.name}`, () => actionSheet(t.name, [
       { label: 'Uredi predlogo', icon: 'note', hint: 'ime, vaje, vrstni red',
         onSelect: () => openTemplateEditor(ctx, t.id) },
+      { label: 'Skrij trening', icon: 'eye-off', hint: 'vrneš ga v nastavitvah',
+        onSelect: () => {
+          store.setTemplateHidden(t.id, true); ctx.rerender();
+          undoToast(`${t.name} skrit`, () => { store.setTemplateHidden(t.id, false); ctx.rerender(); });
+        } },
       { label: 'Izbriši predlogo', icon: 'trash', danger: true, hint: 'zgodovina ostane',
         onSelect: async () => {
           if (await confirmSheet({ title: `Izbrišem predlogo "${t.name}"?`, message: 'Shranjeni treningi in grafi ostanejo. Izgine samo predloga.', confirmLabel: 'Izbriši', danger: true })) {

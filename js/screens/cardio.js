@@ -24,16 +24,17 @@ export const screen = {
 
     body.append(weekSummary());
 
-    // Vrste iz zgodovine (najpogostejša prva); brez zgodovine začetni predlogi.
+    // Vrste iz zgodovine (najpogostejša prva). Brez zgodovine samo "Nov".
     const all = store.listCardio();
-    const known = store.cardioTypes();
-    const types = known.length ? known : STARTER_TYPES;
+    const types = store.cardioTypes().filter((t) => !store.isCardioTypeHidden(t));
     const lastOf = (t) => all.find((c) => store.normalizeName(c.type) === store.normalizeName(t)) || null;
     body.append(
       h('div', { class: 'section-head' },
         h('h2', { class: 'section-title' }, 'Cardio'),
         h('button', { class: 'pill-btn', type: 'button', onclick: () => openEntry(ctx, null) }, iconEl('plus', 18), 'Nov')),
-      h('div', { class: 'list' }, types.map((t, i) => typeRow(ctx, t, lastOf(t), i === 0))));
+      types.length
+        ? h('div', { class: 'list' }, types.map((t, i) => typeRow(ctx, t, lastOf(t), i === 0)))
+        : h('p', { class: 'muted-note' }, 'Še ni nobenega vnosa.'));
 
     if (all.length) {
       body.append(h('a', { class: 'btn btn--soft btn--quiet btn--block home-archive', href: '#/cardio/vsi' }, iconEl('calendar', 18), 'Vsi vnosi'));
@@ -49,8 +50,15 @@ function typeRow(ctx, type, last, first) {
     h('button', { class: 'tpl-row__main', type: 'button', onclick: open, 'aria-label': `Vpiši ${type}` },
       h('span', { class: 'tpl-row__top' },
         h('strong', null, type),
-        h('small', null, last ? fmtRelative(last.date) : 'še ne')),
-      h('span', { class: 'tpl-row__ex' }, last ? describeCardio(last) || '—' : 'trajanje, razdalja, kalorije')),
+        h('small', null, fmtRelative(last.date))),
+      h('span', { class: 'tpl-row__ex' }, describeCardio(last) || '—')),
+    iconButton('more', `Možnosti za ${type}`, () => actionSheet(type, [
+      { label: 'Skrij', icon: 'eye-off', hint: 'vrneš jo v nastavitvah',
+        onSelect: () => {
+          store.setCardioTypeHidden(type, true); ctx.rerender();
+          undoToast(`${type} skrit`, () => { store.setCardioTypeHidden(type, false); ctx.rerender(); });
+        } },
+    ])),
     h('button', {
       class: `play-btn${first ? ' play-btn--first' : ''}`, type: 'button',
       'aria-label': `Vpiši ${type}`, onclick: open, html: icon('play', 16),
@@ -117,8 +125,8 @@ function hoursText(sec) {
  * fixedType: vrsta je že izbrana (brez izbire); hints: zadnji vnos te vrste za sive namige v poljih.
  */
 export function cardioForm({ initial, submitLabel, onSubmit, fixedType = null, hints = null }) {
-  const known = store.cardioTypes();
-  const types = [...known, ...STARTER_TYPES.filter((s) => !known.some((k) => store.normalizeName(k) === store.normalizeName(s)))].slice(0, 8);
+  const known = store.cardioTypes().filter((t) => !store.isCardioTypeHidden(t));
+  const types = [...known, ...STARTER_TYPES.filter((s) => !store.cardioTypes().some((k) => store.normalizeName(k) === store.normalizeName(s)))].slice(0, 8);
   // Pri "+ Nov" je polje prazno: nova vrsta se vpiše ali izbere s čipom.
   let type = fixedType || (initial ? initial.type : '');
 
