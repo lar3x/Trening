@@ -4,7 +4,7 @@ import { FOODS } from './foods.js';
 // SCHEMA_VERSION in dopolni migrate(), sicer posodobitev pobriše zgodovino.
 
 const KEY = 'gymapp';
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 // 2: vaja v treningu ima svoj zapisek (note); trening v teku zna urejati shranjenega (editingId).
 // 3: koraki (stepsEntries), en vnos na dan.
 // 4: prehrana: lastna živila (foods) in pojedeno (foodEntries).
@@ -12,6 +12,7 @@ export const SCHEMA_VERSION = 7;
 // 6: obroke si ustvariš sama (meals: { id, date, name }); vnos hrane kaže na obrok svojega dne.
 //    Stari obroki (breakfast, lunch …) postanejo obroki svojega dne z imeni Zajtrk, Kosilo ….
 // 7: predlogo (trening na začetni strani) se da skriti (template.hidden); zgodovina ostane.
+// 8: lastno živilo ima črtno kodo, znamko in vir (food.barcode, brand, source); brez njih null.
 
 export const SET_KINDS = ['normal', 'band', 'time', 'empty'];
 // Vrste iz stare aplikacije. Ob uvozu ostanejo, kot so (zgodovina se ne
@@ -988,8 +989,10 @@ export function hasStravaActivity(stravaId) {
 // grams je pri base 'unit' neobvezen. Vgrajena živila (js/foods.js) imajo id 'c<koda>'.
 // Vnos (foodEntry) hrani vrednosti za 1 g ali 1 enoto (per), da zgodovina ostane,
 // tudi ko živilo popraviš ali izbrišeš.
+// Skeniran izdelek ima še barcode (13 ali 8 števk, js/off.js), brand in source ('off' = Open Food Facts).
 
-// Obroke si ustvariš sama, za vsak dan posebej ("Obrok 1", preimenuješ v "Zajtrk" …).
+// Dan brez svojih obrokov ima privzete štiri (Zajtrk, Kosilo, Večerja, Prigrizki); shranijo se šele
+// ob prvi spremembi dneva (ensureDayMeals). Obroke dodaš, preimenuješ ali izbrišeš za vsak dan posebej.
 // Obrok = { id, date, name, createdAt }; vnos hrane ima meal = id obroka svojega dne.
 // Obroki iz sheme 4–5 imajo id-je spodaj in dobijo ta imena (v tem vrstnem redu).
 // Funkcija (ne konstanta), ker jo migrate() kliče že ob nalaganju modula.
@@ -1048,6 +1051,9 @@ function cleanFood(f) {
     carbs: Math.max(0, num(f.carbs) || 0),
     fat: Math.max(0, num(f.fat) || 0),
     unit,
+    barcode: /^(\d{8}|\d{13})$/.test(str(f.barcode)) ? f.barcode : null,
+    brand: str(f.brand).trim().replace(/\s+/g, ' ') || null,
+    source: f.source === 'off' ? 'off' : null,
     createdAt: str(f.createdAt, new Date().toISOString()),
   };
 }
@@ -1076,6 +1082,9 @@ export function getFood(id) {
   return BUILTIN_BY_ID.get(id) || data.foods.find((f) => f.id === id) || null;
 }
 
+/** Lastno živilo s to črtno kodo (kot jo vrne normalizeBarcode) ali null. */
+export function foodByBarcode(code) { return (code && data.foods.find((f) => f.barcode === code)) || null; }
+
 export function listCustomFoods() { return [...data.foods].sort(byName); }
 
 /** Iskanje po vseh živilih: najprej imena, ki se začnejo z iskanim, nato besede, nato vsebovano. */
@@ -1088,7 +1097,7 @@ export function searchFoods(query, limit = 60) {
     const n = normalizeName(f.name);
     if (n.startsWith(q)) a.push(f);
     else if (n.split(/[\s,(]+/).some((w) => w.startsWith(q))) b.push(f);
-    else if (n.includes(q)) c.push(f);
+    else if (n.includes(q) || (f.brand && normalizeName(f.brand).includes(q))) c.push(f);
   }
   // "piš" najde tudi "Pistacije"; ime, ki se ujema s šumniki vred, gre naprej.
   const raw = String(query).toLowerCase().trim();
@@ -1129,6 +1138,7 @@ export function addFoodEntry({ date = todayIso(), meal, foodId, qty, unit = 'g' 
     unitLabel: food.unit ? food.unit.label : null, unitGrams: food.unit ? food.unit.grams : null, per,
   });
   if (!e) return null;
+  ensureDayMeals(date);
   data.foodEntries.push(e);
   persist();
   return e;
@@ -1224,16 +1234,29 @@ export function removeFood(id) {
 
 /** Obroki dneva v vrstnem redu, kot so bili dodani. */
 export function mealsOn(day) {
-  return data.meals.filter((m) => m.date === day).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  const own = data.meals.filter((m) => m.date === day);
+  return (own.length ? own : defaultMeals(day)).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+}
+
+/** Privzeti obroki dneva, še neshranjeni; id-ji so stalni, zato jih vnos najde tudi po novem izrisu. */
+function defaultMeals(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+  return oldMeals().map(([id, name], i) => cleanMeal({ id, date: day, name, createdAt: new Date(`${day}T00:00:0${i}`).toISOString() }));
+}
+
+/** Pred prvo spremembo dneva privzete obroke zapiše med podatke. */
+function ensureDayMeals(day) {
+  if (!data.meals.some((m) => m.date === day)) data.meals.push(...defaultMeals(day));
 }
 
 export function getMeal(day, id) {
-  return data.meals.find((m) => m.date === day && m.id === id) || null;
+  return mealsOn(day).find((m) => m.id === id) || null;
 }
 
 /** Nov obrok na koncu dneva; brez imena "Obrok N" (N = prva prosta številka od števila obrokov naprej). */
 export function addMeal(day, name = '') {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  ensureDayMeals(day);
   const list = mealsOn(day);
   let n = list.length + 1;
   const taken = new Set(list.map((m) => normalizeName(m.name)));
@@ -1246,6 +1269,7 @@ export function addMeal(day, name = '') {
 }
 
 export function renameMeal(day, id, name) {
+  ensureDayMeals(day);
   const m = getMeal(day, id);
   const n = String(name || '').trim().replace(/\s+/g, ' ');
   if (!m || !n) return false;
@@ -1256,6 +1280,7 @@ export function renameMeal(day, id, name) {
 
 /** Izbriše obrok in hrano v njem. */
 export function removeMeal(day, id) {
+  ensureDayMeals(day);
   data.meals = data.meals.filter((m) => !(m.date === day && m.id === id));
   data.foodEntries = data.foodEntries.filter((e) => !(e.date === day && e.meal === id));
   persist();

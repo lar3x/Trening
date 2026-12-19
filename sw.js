@@ -1,7 +1,7 @@
 // Service worker: aplikacija dela brez interneta.
 // Ob vsaki spremembi kode dvigni CACHE, sicer telefon servira staro različico.
 // Vsako novo datoteko dopiši v FILES.
-const CACHE = 'trening-v10';
+const CACHE = 'trening-v11';
 const FILES = [
   './',
   './index.html',
@@ -16,6 +16,11 @@ const FILES = [
   './js/settings.js',
   './js/strava.js',
   './js/foods.js',
+  './js/off.js',
+  './js/scanner.js',
+  './js/vendor/zxing/share.js',
+  './js/vendor/zxing/reader/index.js',
+  './js/vendor/zxing/zxing_reader.wasm',
   './js/screens/training.js',
   './js/screens/archive.js',
   './js/screens/cardio.js',
@@ -45,6 +50,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+  // Tuji strežniki (Open Food Facts) gredo mimo in se nikoli ne shranijo.
   if (url.origin !== location.origin) return;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)),

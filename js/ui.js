@@ -132,6 +132,10 @@ export function openSheet({ title, body, onClose, tall = false }) {
   backdrop.addEventListener('click', () => close());
   document.addEventListener('keydown', onKey);
 
+  // Vsako naslednje okno leži nad prejšnjim, njegova zatemnitev pa prekrije prejšnja okna.
+  const z = 40 + openCount * 2;
+  backdrop.style.zIndex = z;
+  panel.style.zIndex = z + 1;
   openCount++;
   openClosers.add(close);
   document.body.classList.add('has-sheet');

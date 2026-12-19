@@ -1,0 +1,3 @@
+# Knjižnica nespremenjena iz npm: brez pretvorbe vrstic
+js/vendor/** -text
+*.wasm binary

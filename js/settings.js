@@ -1,5 +1,6 @@
 // Nastavitve (zobnik): barva poudarka, varnostna kopija, uvoz iz stare aplikacije.
 import * as store from './store.js';
+import { OFF_SOURCE } from './off.js';
 import { ACCENTS, currentAccent, setAccent } from './theme.js';
 import { h, openSheet, iconEl, confirmSheet, toast, fmtDate, fmtRelative, parseNum } from './ui.js';
 import { icon } from './icons.js';
@@ -59,43 +60,15 @@ export function openSettings() {
           h('span', { class: 'form-field__label' }, 'Višina'),
           h('span', { class: 'form-field__wrap' }, height, h('span', { class: 'form-field__unit' }, 'cm')))));
 
-      // --- prehrana ---
-      const goalRow = (key, label, unit, stepBy, max) => {
-        const input = h('input', {
-          class: 'stepper__input tabular', type: 'text', inputmode: 'numeric', autocomplete: 'off',
-          placeholder: '—', 'aria-label': `${label} v ${unit}`,
-        });
-        const show = () => { const v = store.getSettings()[key]; input.value = v ? String(v) : ''; };
-        const save = (v) => {
-          if (v == null) store.setSetting(key, null);
-          else store.setSetting(key, Math.max(0, Math.min(max, Math.round(v))) || null);
-          show();
-          changed = true;
-        };
-        input.addEventListener('change', () => {
-          const v = parseNum(input.value);
-          if (input.value.trim() && (v == null || v < 0)) { toast('Vpiši število'); show(); return; }
-          save(input.value.trim() ? v : null);
-        });
-        const bump = (dir) => {
-          const cur = parseNum(input.value) || 0;
-          save(Math.max(0, Math.round(cur / stepBy) * stepBy + dir * stepBy) || null);
-        };
-        show();
-        return h('div', { class: 'goal-row' },
-          h('div', { class: 'goal-row__label' }, h('b', null, label)),
-          h('div', { class: 'stepper' },
-            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: manj`, onclick: () => bump(-1) }, iconEl('minus', 18)),
-            h('label', { class: 'stepper__box' }, input, h('small', null, unit)),
-            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: več`, onclick: () => bump(1) }, iconEl('plus', 18))));
+      // --- prehrana: cilji v svojem oknu ---
+      const goalsBtn = h('button', { class: 'action', type: 'button', onclick: () => openGoals(() => { changed = true; paintGoals(); }) });
+      const paintGoals = () => {
+        const kcal = store.getSettings().kcalGoal;
+        goalsBtn.replaceChildren(iconEl('food', 20), h('span', { class: 'action__label' }, 'Cilji'),
+          h('span', { class: 'action__hint' }, kcal ? `${kcal} kcal` : ''), iconEl('chevron', 18));
       };
-      wrap.append(h('section', null,
-        h('h3', { class: 'settings-title' }, 'Prehrana'),
-        h('div', { class: 'goal-list' },
-          goalRow('kcalGoal', 'Dnevni cilj', 'kcal', 50, 10000),
-          goalRow('proteinGoal', 'Beljakovine', 'g', 5, 1000),
-          goalRow('carbsGoal', 'Oglj. hidrati', 'g', 5, 1000),
-          goalRow('fatGoal', 'Maščobe', 'g', 5, 1000))));
+      paintGoals();
+      wrap.append(h('section', null, h('h3', { class: 'settings-title' }, 'Prehrana'), h('div', { class: 'action-list' }, goalsBtn)));
 
       // --- kopija ---
       const fileInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
@@ -110,8 +83,8 @@ export function openSettings() {
             iconEl('upload', 20), h('span', { class: 'action__label' }, 'Uvozi kopijo'))),
         fileInput));
 
-      // Vir podatkov o živilih zahteva licenca (CC BY 4.0), zato ostane.
-      wrap.append(h('p', { class: 'fineprint' }, 'Živila: Ciqual 2025, ANSES (CC BY 4.0)'));
+      // Vir podatkov o živilih zahtevata licenci (CC BY 4.0, ODbL), zato ostane.
+      wrap.append(h('p', { class: 'fineprint' }, 'Živila: Ciqual 2025, ANSES (CC BY 4.0)', h('br'), `Podatki: ${OFF_SOURCE}`));
       return wrap;
     },
   });
@@ -187,6 +160,49 @@ function openHidden(onChange) {
       };
       render();
       return box;
+    },
+  });
+}
+
+/** Okno s cilji prehrane; vsaka sprememba se shrani takoj. */
+function openGoals(onChange) {
+  openSheet({
+    title: 'Cilji prehrane',
+    body: () => {
+      const goalRow = (key, label, unit, stepBy, max) => {
+        const input = h('input', {
+          class: 'stepper__input tabular', type: 'text', inputmode: 'numeric', autocomplete: 'off',
+          placeholder: '—', 'aria-label': `${label} v ${unit}`,
+        });
+        const show = () => { const v = store.getSettings()[key]; input.value = v ? String(v) : ''; };
+        const save = (v) => {
+          if (v == null) store.setSetting(key, null);
+          else store.setSetting(key, Math.max(0, Math.min(max, Math.round(v))) || null);
+          show();
+          onChange();
+        };
+        input.addEventListener('change', () => {
+          const v = parseNum(input.value);
+          if (input.value.trim() && (v == null || v < 0)) { toast('Vpiši število'); show(); return; }
+          save(input.value.trim() ? v : null);
+        });
+        const bump = (dir) => {
+          const cur = parseNum(input.value) || 0;
+          save(Math.max(0, Math.round(cur / stepBy) * stepBy + dir * stepBy) || null);
+        };
+        show();
+        return h('div', { class: 'goal-row' },
+          h('div', { class: 'goal-row__label' }, h('b', null, label)),
+          h('div', { class: 'stepper' },
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: manj`, onclick: () => bump(-1) }, iconEl('minus', 18)),
+            h('label', { class: 'stepper__box' }, input, h('small', null, unit)),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': `${label}: več`, onclick: () => bump(1) }, iconEl('plus', 18))));
+      };
+      return h('div', { class: 'goal-list' },
+        goalRow('kcalGoal', 'Dnevni cilj', 'kcal', 50, 10000),
+        goalRow('proteinGoal', 'Beljakovine', 'g', 5, 1000),
+        goalRow('carbsGoal', 'Oglj. hidrati', 'g', 5, 1000),
+        goalRow('fatGoal', 'Maščobe', 'g', 5, 1000));
     },
   });
 }

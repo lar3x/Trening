@@ -6,6 +6,8 @@ import {
   fmt, parseNum, fmtDateLong, fmtDayShort, weekdayShort,
 } from '../ui.js';
 import { openSettings } from '../settings.js';
+import { OFF_SOURCE, normalizeBarcode, isStoreCode, lookupProduct, looksWrong } from '../off.js';
+import { startScanner, cameraSupported } from '../scanner.js';
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Število za polje za vnos: brez ločila tisočic, z decimalno vejico. */
@@ -26,7 +28,7 @@ export const screen = {
     const body = h('div', { class: 'content' });
     body.append(dayCard(day));
     const entries = store.foodEntriesOn(day);
-    // Obroke si dodaš sama: "Obrok 1", "Obrok 2" …, ime se preimenuje s ✎.
+    // Privzeto Zajtrk, Kosilo, Večerja, Prigrizki; "Dodaj obrok" doda še enega, ime se preimenuje s ✎.
     for (const meal of store.mealsOn(day)) body.append(mealCard(ctx, day, meal, entries.filter((e) => e.meal === meal.id)));
     body.append(h('button', {
       class: 'btn btn--dashed btn--block meal-add', type: 'button',
@@ -176,7 +178,7 @@ function renameMeal(ctx, day, meal, count) {
 
 function perText(food) {
   const per = food.base === 'unit' ? `1 ${food.unit ? food.unit.label : 'kos'}` : '100 g';
-  return `${per} · ${fmt(Math.round(food.kcal), 0)} kcal · B ${fmt(food.protein, 1)} g`;
+  return `${per} · ${fmt(Math.round(food.kcal), 0)} kcal · B ${fmt(food.protein, 1)} g${food.brand ? ` · ${food.brand}` : ''}`;
 }
 
 function openPicker(ctx, day, mealId) {
@@ -195,6 +197,10 @@ function openPicker(ctx, day, mealId) {
         class: 'field', type: 'search', placeholder: 'Išči hrano', autocomplete: 'off',
         enterkeyhint: 'search', 'aria-label': 'Išči hrano',
       });
+      const scanBtn = h('button', {
+        class: 'btn btn--soft btn--block', type: 'button',
+        onclick: () => openScan({ onFood: (food) => { renderList(); openAmount({ food, day, meal: mealId, onDone: onAdded }); } }),
+      }, iconEl('barcode', 20), 'Skeniraj črtno kodo');
       const tabs = h('div', { class: 'segmented' });
       const list = h('div', { class: 'picker-list food-list' });
 
@@ -245,7 +251,7 @@ function openPicker(ctx, day, mealId) {
         tabs.hidden = !!q;
         if (q) {
           const found = store.searchFoods(q);
-          if (!found.length) list.append(h('p', { class: 'picker-hint' }, `Za "${q}" ni zadetkov. Ustvari svojo hrano s podatki z embalaže.`));
+          if (!found.length) list.append(h('p', { class: 'picker-hint' }, `Za "${q}" ni zadetkov. Skeniraj črtno kodo ali ustvari svojo hrano s podatki z embalaže.`));
           for (const f of found) list.append(row(f));
         } else if (tab === 'recent') {
           const rec = store.recentFoods();
@@ -285,7 +291,7 @@ function openPicker(ctx, day, mealId) {
       input.addEventListener('input', () => { renderList(); list.scrollTop = 0; });
       renderTabs();
       renderList();
-      return h('div', { class: 'picker' }, status, input, tabs, list);
+      return h('div', { class: 'picker' }, status, input, scanBtn, tabs, list);
     },
   });
 }
@@ -445,26 +451,165 @@ function openAmount({ food = null, entry = null, day, meal, onDone }) {
   });
 }
 
+// ---------- črtna koda ----------
+
+const CAMERA_TEXT = {
+  denied: 'Kamera ni dovoljena. Dovoli jo v nastavitvah telefona ali vpiši kodo spodaj.',
+  nocamera: 'Kamere ni bilo mogoče najti. Vpiši kodo spodaj.',
+  failed: 'Skeniranje tu ne dela. Vpiši kodo spodaj.',
+};
+const LOOKUP_TEXT = {
+  offline: 'Ni povezave z Open Food Facts. Preveri internet ali vpiši vrednosti z embalaže.',
+  timeout: 'Open Food Facts ne odgovarja. Poskusi znova ali vpiši vrednosti z embalaže.',
+  server: 'Open Food Facts ima težave. Poskusi znova ali vpiši vrednosti z embalaže.',
+  limit: 'Preveč iskanj naenkrat. Počakaj minuto ali vpiši vrednosti z embalaže.',
+};
+
+/**
+ * Okno s kamero in poljem za ročni vpis kode. Že shranjen izdelek se najde brez
+ * interneta, sicer se vpraša Open Food Facts. onFood(food) dobi shranjeno živilo.
+ */
+function openScan({ onFood }) {
+  let scanner = null;
+  let closed = false;
+  const abort = new AbortController();
+  const stopCamera = () => { if (scanner) scanner.stop(); scanner = null; };
+  let onVisibility = null;
+
+  openSheet({
+    title: 'Črtna koda',
+    onClose: () => {
+      closed = true;
+      stopCamera(); abort.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
+    },
+    body: (close) => {
+      const video = h('video', { playsinline: true, muted: true, autoplay: true, 'aria-label': 'Slika kamere' });
+      video.muted = true; // iOS brez tega ne predvaja sam
+      const view = h('div', { class: 'scan-view' }, video, h('span', { class: 'scan-view__frame' }));
+      const info = h('p', { class: 'hint scan-info', role: 'status', 'aria-live': 'polite' });
+      const actions = h('div', { class: 'btn-row', hidden: true });
+      const input = h('input', {
+        class: 'field tabular', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 20,
+        placeholder: 'npr. 3838800040578', 'aria-label': 'Številka pod črtno kodo', enterkeyhint: 'search',
+      });
+      const submit = h('button', { class: 'btn btn--primary', type: 'button', onclick: () => manual() }, 'Poišči');
+      let busy = false;
+
+      const startCamera = () => {
+        if (closed || scanner || busy) return;
+        if (!cameraSupported()) { view.hidden = true; info.textContent = CAMERA_TEXT.failed; return; }
+        view.hidden = false;
+        info.textContent = 'Zaganjam kamero …';
+        scanner = startScanner(video, {
+          onCode: (code) => { scanner = null; if (navigator.vibrate) navigator.vibrate(40); lookup(code); },
+          onState: (s) => {
+            if (s === 'live') { info.textContent = 'Kodo drži v okvirju, 15–20 cm od kamere.'; return; }
+            scanner = null; view.hidden = true; info.textContent = CAMERA_TEXT[s];
+          },
+        });
+      };
+
+      const openForm = (code, product, unknown = false) => {
+        close();
+        openFoodForm({ product: { ...(product || {}), barcode: code, found: !!product, unknown }, onSaved: onFood });
+      };
+
+      const lookup = async (code) => {
+        if (busy || closed) return;
+        const mine = store.foodByBarcode(code);
+        if (mine) { close(); onFood(mine); return; }
+        busy = true;
+        stopCamera();
+        view.hidden = true; actions.hidden = true; submit.disabled = true;
+        input.value = code;
+        info.textContent = 'Iščem izdelek …';
+        try {
+          const product = await lookupProduct(code, { signal: abort.signal });
+          if (!closed) openForm(code, product, !product);
+        } catch (e) {
+          if (closed) return;
+          busy = false; submit.disabled = false;
+          info.textContent = LOOKUP_TEXT[e.code] || LOOKUP_TEXT.server;
+          actions.hidden = false;
+          actions.replaceChildren(
+            h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => openForm(code, null) }, 'Vpiši vrednosti'),
+            h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => lookup(code) }, 'Poskusi znova'));
+        }
+      };
+
+      const manual = () => {
+        if (!input.value.trim()) { toast('Vpiši kodo'); input.focus(); return; }
+        const code = normalizeBarcode(input.value);
+        if (!code) { toast('Koda ni pravilna, preveri številke'); input.focus(); return; }
+        lookup(code);
+      };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') manual(); });
+
+      // V ozadju se kamera ugasne (iOS jo sicer zamrzne), ob vrnitvi se spet prižge.
+      onVisibility = () => {
+        if (document.hidden) stopCamera();
+        else if (!view.hidden) startCamera();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      startCamera();
+
+      return h('div', { class: 'stack' }, view, info, actions,
+        h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, 'Ali vpiši številko pod kodo'),
+          h('span', { class: 'scan-manual' }, input, submit)));
+    },
+  });
+}
+
 // ---------- lastna hrana ----------
 
-function openFoodForm({ food = null, name = '', onSaved }) {
+/** Kaj je treba pri skeniranem izdelku preveriti, preden se shrani. */
+function productNotice(p) {
+  if (!p.found) return `${p.unknown ? 'Tega izdelka v Open Food Facts ni. ' : ''}Prepiši podatke z embalaže. Naslednjič ga bo koda našla med tvojimi živili.`;
+  const missing = [['ime', p.name], ['kalorije', p.kcal], ['beljakovine', p.protein], ['ogljikovi hidrati', p.carbs], ['maščobe', p.fat]]
+    .filter(([, v]) => v == null || v === '').map(([label]) => label);
+  const out = [];
+  if (missing.length) out.push(`V bazi manjka: ${missing.join(', ')}. Dopolni z embalaže.`);
+  if (looksWrong(p)) out.push('Vrednosti so videti napačne. Primerjaj jih z embalažo.');
+  if (isStoreCode(p.barcode)) out.push('To je interna koda trgovine, zato je izdelek lahko napačen. Preveri ime.');
+  if (!out.length) out.push('Primerjaj z embalažo in po potrebi popravi.');
+  if (p.liquid) out.push('Pijača: 1 ml se šteje kot 1 g.');
+  return out.join(' ');
+}
+
+/**
+ * Obrazec za lastno živilo. food = urejanje, product = skeniran izdelek
+ * ({ barcode, found, name, brand, kcal … }, manjkajoče vrednosti so null).
+ */
+function openFoodForm({ food = null, name = '', product = null, onSaved }) {
+  const init = food || product;
+  const barcode = init && init.barcode;
+  const fromOff = food ? food.source === 'off' : !!(product && product.found);
+  const unitLabel = food ? (food.unit && food.unit.label) || 'kos' : product && product.servingGrams ? 'porcija' : 'kos';
   let base = food ? food.base : 'g100';
   openSheet({
-    title: food ? 'Uredi hrano' : 'Svoja hrana',
+    title: food ? 'Uredi hrano' : product ? (product.found ? 'Preveri izdelek' : 'Nov izdelek') : 'Svoja hrana',
     tall: true,
     body: (close) => {
-      const nameInput = h('input', { class: 'field', type: 'text', placeholder: 'npr. Proteinska ploščica', autocomplete: 'off', value: food ? food.name : name });
+      const nameInput = h('input', { class: 'field', type: 'text', placeholder: 'npr. Proteinska ploščica', autocomplete: 'off', value: init ? init.name || '' : name });
+      const brandInput = barcode ? h('input', { class: 'field', type: 'text', placeholder: 'neobvezno', autocomplete: 'off', value: init.brand || '' }) : null;
+      const gramsLabel = `1 ${unitLabel} tehta`;
       const num = (label, unit, value) => {
         const input = h('input', { class: 'field field--num', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0' });
         if (value != null) input.value = inputNum(value);
+        // Česar v bazi ni, je označeno, da se ne zamenja z ničlo.
+        else if (product && label !== gramsLabel) {
+          input.placeholder = '—'; input.classList.add('is-missing');
+          input.addEventListener('input', () => input.classList.toggle('is-missing', !input.value.trim()));
+        }
         return { input, el: h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, label),
           h('span', { class: 'form-field__wrap' }, input, h('span', { class: 'form-field__unit' }, unit))) };
       };
-      const kcal = num('Kalorije', 'kcal', food && food.kcal);
-      const protein = num('Beljakovine', 'g', food && food.protein);
-      const carbs = num('Oglj. hidrati', 'g', food && food.carbs);
-      const fat = num('Maščobe', 'g', food && food.fat);
-      const grams = num('1 kos tehta', 'g', food && food.unit && food.unit.grams);
+      const kcal = num('Kalorije', 'kcal', init && init.kcal);
+      const protein = num('Beljakovine', 'g', init && init.protein);
+      const carbs = num('Oglj. hidrati', 'g', init && init.carbs);
+      const fat = num('Maščobe', 'g', init && init.fat);
+      const grams = num(gramsLabel, 'g', food ? food.unit && food.unit.grams : product && product.servingGrams);
       const gramsHint = h('p', { class: 'hint' });
       const seg = h('div', { class: 'segmented' });
 
@@ -477,7 +622,7 @@ function openFoodForm({ food = null, name = '', onSaved }) {
           }, label));
         }
         gramsHint.textContent = base === 'g100'
-          ? 'Neobvezno. Če ga vpišeš, lahko dodajaš "1 kos" namesto gramov.'
+          ? `Neobvezno. Če ga vpišeš, lahko dodajaš "1 ${unitLabel}" namesto gramov.`
           : 'Neobvezno. Če ga vpišeš, lahko dodajaš tudi v gramih.';
       };
       renderSeg();
@@ -487,14 +632,21 @@ function openFoodForm({ food = null, name = '', onSaved }) {
         if (!n) { toast('Vpiši ime'); nameInput.focus(); return; }
         const k = parseNum(kcal.input.value);
         if (k == null || k < 0) { toast('Vpiši kalorije'); kcal.input.focus(); return; }
+        // Pri izdelku s kodo mora biti vpisano vse; 0 je v redu, prazno ne.
+        if (product) {
+          for (const [f, label] of [[protein, 'beljakovine'], [carbs, 'ogljikove hidrate'], [fat, 'maščobe']]) {
+            if (parseNum(f.input.value) == null) { toast(`Vpiši ${label} (0, če jih ni)`); f.input.focus(); return; }
+          }
+        }
         const g = parseNum(grams.input.value);
         const input = {
           name: n, base, kcal: k,
           protein: parseNum(protein.input.value) || 0,
           carbs: parseNum(carbs.input.value) || 0,
           fat: parseNum(fat.input.value) || 0,
-          unit: g > 0 || base === 'unit' ? { label: 'kos', grams: g > 0 ? g : null } : null,
+          unit: g > 0 || base === 'unit' ? { label: unitLabel, grams: g > 0 ? g : null } : null,
         };
+        if (barcode) Object.assign(input, { barcode, brand: brandInput.value, source: fromOff ? 'off' : null });
         if (food) {
           store.updateFood(food.id, input);
           close();
@@ -507,14 +659,16 @@ function openFoodForm({ food = null, name = '', onSaved }) {
         }
       };
 
-      if (!food) setTimeout(() => (nameInput.value ? kcal.input : nameInput).focus(), 300);
+      if (!init) setTimeout(() => (nameInput.value ? kcal.input : nameInput).focus(), 300);
       return h('div', { class: 'stack' },
-        h('p', { class: 'sheet__text' }, 'Prepiši s hrbtne strani embalaže.'),
+        h('p', { class: 'sheet__text' }, product ? productNotice(product) : 'Prepiši s hrbtne strani embalaže.'),
         h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, 'Ime'), nameInput),
+        brandInput ? h('label', { class: 'form-field' }, h('span', { class: 'form-field__label' }, 'Znamka'), brandInput) : null,
         h('div', { class: 'form-field' }, h('span', { class: 'form-field__label' }, 'Vrednosti so na'), seg),
         h('div', { class: 'form-grid' }, kcal.el, protein.el, carbs.el, fat.el),
         h('div', { class: 'stack stack--tight' }, grams.el, gramsHint),
-        h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: save }, food ? 'Shrani' : 'Shrani in naprej'));
+        h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: save }, food ? 'Shrani' : 'Shrani in naprej'),
+        barcode ? h('p', { class: 'fineprint' }, `Črtna koda ${barcode}`, fromOff ? [h('br'), `Podatki: ${OFF_SOURCE}`] : null) : null);
     },
   });
 }
