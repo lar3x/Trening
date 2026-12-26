@@ -4,7 +4,7 @@ import { FOODS } from './foods.js';
 // SCHEMA_VERSION in dopolni migrate(), sicer posodobitev pobriše zgodovino.
 
 const KEY = 'gymapp';
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 // 2: vaja v treningu ima svoj zapisek (note); trening v teku zna urejati shranjenega (editingId).
 // 3: koraki (stepsEntries), en vnos na dan.
 // 4: prehrana: lastna živila (foods) in pojedeno (foodEntries).
@@ -13,6 +13,8 @@ export const SCHEMA_VERSION = 8;
 //    Stari obroki (breakfast, lunch …) postanejo obroki svojega dne z imeni Zajtrk, Kosilo ….
 // 7: predlogo (trening na začetni strani) se da skriti (template.hidden); zgodovina ostane.
 // 8: lastno živilo ima črtno kodo, znamko in vir (food.barcode, brand, source); brez njih null.
+// 9: moji obroki (savedMeals): shranjene skupine živil s količinami.
+//    Strave ni več: cardio nima polj source in stravaId (uvoza nikoli ni bilo, vedno sta bili prazni).
 
 export const SET_KINDS = ['normal', 'band', 'time', 'empty'];
 // Vrste iz stare aplikacije. Ob uvozu ostanejo, kot so (zgodovina se ne
@@ -52,7 +54,7 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 function str(v, fallback = '') { return typeof v === 'string' ? v : fallback; }
-function arr(v) { return Array.isArray(v) ? v : []; }
+function arr(v) { return Array.isArray(v) ? v.filter((x) => x != null) : []; }
 
 const collator = new Intl.Collator('sl', { sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a.name, b.name);
@@ -75,24 +77,51 @@ function empty() {
     foods: [],
     foodEntries: [],
     meals: [],
+    savedMeals: [],
     draft: null,
     legacy: null,
   };
 }
 
+// Zapis, ki se ga ne da prebrati: dokler uporabnik ne izbere, kaj z njim, se nič ne prepiše.
+let unreadable = null;
 let data = load();
 
 function load() {
   let raw = null;
+  unreadable = null;
   try {
     raw = localStorage.getItem(KEY);
     if (!raw) return empty();
     return migrate(JSON.parse(raw));
   } catch {
-    // Pokvarjenega zapisa ne prepišemo brez sledu: ostane pod drugim ključem.
-    try { if (raw) localStorage.setItem(KEY + '-pokvarjeno', raw); } catch { /* ni prostora */ }
+    unreadable = raw;
     return empty();
   }
+}
+
+/** Neprebrani zapis kot besedilo (za izvoz) ali null. */
+export function unreadableData() { return unreadable; }
+/** "Začni na novo": od zdaj se spet shranjuje, čez neprebrani zapis. */
+export function discardUnreadable() { unreadable = null; persist(); }
+
+// Odprto še v drugem zavihku: prevzemi, kar je shranil, sicer bi ga naslednji vnos tu prepisal.
+if (globalThis.addEventListener) {
+  addEventListener('storage', (e) => {
+    if (e.key !== KEY || !e.newValue) return;
+    data = load();
+    dispatchEvent(new Event('app:rerender'));
+  });
+}
+
+/**
+ * Samo znaki ASCII (č → \u010d; JSON.parse jih prebere enako): Safari ima 5 MB prostora in
+ * ob enem samem šumniku šteje 2 bajta za vsak znak, tako pa gre vanj dvakrat več.
+ * TextDecoder naredi niz, ki je tudi v pomnilniku enobajten.
+ */
+function toAscii(json) {
+  const s = json.replace(/[^\x00-\x7f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return new TextDecoder().decode(new TextEncoder().encode(s));
 }
 
 let saveErrorHandler = null;
@@ -100,8 +129,9 @@ let saveErrorHandler = null;
 export function onSaveError(fn) { saveErrorHandler = fn; }
 
 function persist() {
+  if (unreadable) { if (saveErrorHandler) saveErrorHandler(); return false; }
   try {
-    localStorage.setItem(KEY, JSON.stringify(data));
+    localStorage.setItem(KEY, toAscii(JSON.stringify(data)));
     return true;
   } catch (e) {
     console.error('Shranjevanje ni uspelo', e);
@@ -191,6 +221,7 @@ function migrate(d) {
   out.foodEntries = arr(d.foodEntries).map(cleanFoodEntry).filter(Boolean);
   out.meals = arr(d.meals).map(cleanMeal).filter(Boolean);
   ensureEntryMeals(out);
+  out.savedMeals = arr(d.savedMeals).map(cleanSavedMeal).filter(Boolean);
   out.draft = d.draft && typeof d.draft === 'object'
     ? {
         name: str(d.draft.name),
@@ -205,6 +236,8 @@ function migrate(d) {
       }
     : null;
   out.legacy = d.legacy ?? null;
+  // Zbirke iz novejše različice ostanejo, tudi če jih ta še ne pozna.
+  for (const k of Object.keys(d)) if (!(k in out)) out[k] = d[k];
   return out;
 }
 
@@ -216,8 +249,6 @@ function cleanCardio(c) {
     durationSec: num(c.durationSec),
     distanceKm: num(c.distanceKm),
     kcal: num(c.kcal),
-    source: c.source === 'strava' ? 'strava' : 'manual',
-    stravaId: c.stravaId ?? null,
   };
 }
 
@@ -238,7 +269,7 @@ function fromLegacy(old) {
     // Stari cardio je bil samo kcal na dan.
     cardioEntries: arr(old.cardioEntries).map((c) => ({ id: c.id, date: c.date, type: 'Cardio', kcal: c.kcal })),
     draft: old.draft,
-    // Prehrane nova aplikacija nima; obroki ostanejo shranjeni, da se nič ne izgubi.
+    // Obroki stare aplikacije se ne prikazujejo; ostanejo shranjeni, da se nič ne izgubi.
     legacy: arr(old.meals).length ? { meals: old.meals, importedAt: new Date().toISOString() } : null,
   };
   return migrate(d);
@@ -251,6 +282,20 @@ export function setSetting(key, value) {
   data.settings[key] = value;
   persist();
 }
+
+// Ključ za oceno s slike (Claude ali Gemini) je v svojem zapisu, ne med podatki: varnostna kopija ga zato nikoli ne vsebuje.
+// Enako naslov skripte za samodejno kopijo na Drive (js/drive.js).
+function getSecret(name) { try { return localStorage.getItem(name) || ''; } catch { return ''; } }
+function setSecret(name, value) {
+  try {
+    if (value) localStorage.setItem(name, value); else localStorage.removeItem(name);
+    return true;
+  } catch { return false; }
+}
+export const getAiKey = () => getSecret('gymapp-ai-key');
+export const setAiKey = (key) => setSecret('gymapp-ai-key', key);
+export const getDriveUrl = () => getSecret('gymapp-drive-url');
+export const setDriveUrl = (url) => setSecret('gymapp-drive-url', url);
 
 // ---------- vaje ----------
 
@@ -404,13 +449,6 @@ function latestWorkoutByName(name) {
     if (normalizeName(w.name) === n && (!best || w.date > best.date)) best = w;
   }
   return best;
-}
-
-export function workoutNameSuggestions() {
-  const names = new Map();
-  for (const t of data.templates) names.set(normalizeName(t.name), t.name);
-  for (const w of data.workouts) if (!names.has(normalizeName(w.name))) names.set(normalizeName(w.name), w.name);
-  return [...names.values()];
 }
 
 // ---------- trening v teku ----------
@@ -584,7 +622,9 @@ export function saveWorkout() {
   }
   // Kdor trening spet naredi, ga ni opustil: skrita predloga se pokaže.
   t.hidden = false;
-  t.exerciseIds = d.exercises.map((e) => e.exerciseId);
+  // Ponovljen trening nima vaj, ki so bile takrat preskočene; v predlogi ostanejo na koncu.
+  const ids = d.exercises.map((e) => e.exerciseId);
+  t.exerciseIds = d.repeatOf ? [...ids, ...t.exerciseIds.filter((x) => !ids.includes(x))] : ids;
   t.updatedAt = new Date().toISOString();
   w.templateId = t.id;
 
@@ -597,7 +637,7 @@ export function saveWorkout() {
 // ---------- zgodovina ----------
 
 /**
- * Vaja iz zadnjega treninga (kjerkoli), v katerem je bila: { date, sets, note }.
+ * Vaja iz zadnjega treninga (kjerkoli), v katerem je bila: { date, sets, note, noteDate }.
  * before: samo treningi pred tem časom (pri urejanju starega treninga).
  * exclude: id treninga, ki se ne šteje (tisti, ki se ureja).
  * from: id treninga, ki ima prednost (pri ponovitvi treninga).
@@ -606,7 +646,7 @@ export function lastEntryFor(exerciseId, { before = null, exclude = null, from =
   if (from) {
     const w = data.workouts.find((x) => x.id === from);
     const e = w && w.exercises.find((x) => x.exerciseId === exerciseId);
-    if (e && e.sets.length) return { date: w.date, sets: e.sets, note: e.note };
+    if (e && e.sets.length) return { date: w.date, sets: e.sets, note: e.note, noteDate: w.date };
   }
   // Serije iz zadnjega treninga, kjer so bile; zapisek iz zadnjega, kjer je bila vaja
   // (lahko tudi brez serij: "rama me je bolela, izpustil").
@@ -618,8 +658,8 @@ export function lastEntryFor(exerciseId, { before = null, exclude = null, from =
     if (!latest || w.date > latest.date) latest = { date: w.date, note: e.note };
     if (e.sets.length && (!best || w.date > best.date)) best = { date: w.date, sets: e.sets };
   }
-  if (best) return { ...best, note: latest.note };
-  if (latest && latest.note) return { date: latest.date, sets: [], note: latest.note };
+  if (best) return { ...best, note: latest.note, noteDate: latest.date };
+  if (latest && latest.note) return { date: latest.date, sets: [], note: latest.note, noteDate: latest.date };
   return null;
 }
 
@@ -627,7 +667,8 @@ export function lastEntryFor(exerciseId, { before = null, exclude = null, from =
 export function lastContext(draft = data.draft) {
   if (!draft) return {};
   if (draft.editingId) return { before: draft.startedAt, exclude: draft.editingId };
-  return { from: draft.repeatOf };
+  // Trening, vpisan za nazaj, gleda samo treninge pred svojim datumom.
+  return { from: draft.repeatOf, before: draft.startedAt };
 }
 
 /** Serije iz zadnjega treninga (kjerkoli), v katerem je bila vaja. */
@@ -651,7 +692,9 @@ export function listWorkouts(query = '') {
   return list.filter((w) => {
     const d = new Date(w.date);
     const hay = normalizeName(`${w.name} ${dayOf(d)} ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`);
-    return hay.includes(q.replace(/\s/g, '')) || hay.includes(q);
+    // Datum od začetka številke: "3.11." ni tudi 13. 11.
+    if (/^\d/.test(q)) return [q, q.replace(/\s/g, '')].some((x) => new RegExp(`(^|\\D)${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(hay));
+    return hay.includes(q);
   });
 }
 
@@ -697,27 +740,29 @@ export function strengthSeries(exerciseId) {
     const day = dayOf(w.date);
     const bw = ex && ex.usesBodyweight ? bodyweightAt(day) : 0;
     if (ex && ex.usesBodyweight && bw == null) { needsBodyweight = true; continue; }
-    let best = null, bestSet = null;
+    let best = null;
     for (const s of e.sets) {
       if (!countsForStrength(s)) continue;
       const v = estimate1RM((s.weightKg || 0) + bw, s.reps);
-      if (v != null && (best == null || v > best)) { best = v; bestSet = s; }
+      if (v > 0 && (best == null || v > best)) best = v;
     }
-    if (best != null) points.push({ date: day, value: best, set: bestSet, workoutId: w.id });
+    if (best != null) points.push({ date: day, value: best });
   }
   return { points, needsBodyweight };
 }
 
-/** Najtežja serija v zgodovini (pri isti teži tista z več ponovitvami). */
+/** Najtežja serija v zgodovini (pri isti teži tista z več ponovitvami, prva takšna). Brez vpisane teže šteje kot 0 kg. */
 export function personalRecord(exerciseId) {
   let best = null;
   for (const w of data.workouts) {
     const e = w.exercises.find((x) => x.exerciseId === exerciseId);
     if (!e) continue;
     for (const s of e.sets) {
-      if (!countsForStrength(s) || s.weightKg == null) continue;
-      if (!best || s.weightKg > best.weightKg || (s.weightKg === best.weightKg && s.reps > best.reps)) {
-        best = { weightKg: s.weightKg, reps: s.reps, date: w.date };
+      if (!countsForStrength(s)) continue;
+      const kg = s.weightKg || 0;
+      const same = best && kg === best.weightKg;
+      if (!best || kg > best.weightKg || (same && (s.reps > best.reps || (s.reps === best.reps && w.date < best.date)))) {
+        best = { weightKg: kg, reps: s.reps, date: w.date };
       }
     }
   }
@@ -737,42 +782,20 @@ export function exerciseSessions(exerciseId) {
 }
 
 /**
- * Seštevki vaje med dnevoma (oba vključno, null = brez meje): treningi, serije,
- * ponovitve, volumen (kg × ponovitve, samo navadni seti) in najdaljši čas.
- */
-export function exerciseTotals(exerciseId, fromDay = null, toDay = null) {
-  const t = { sessions: 0, sets: 0, reps: 0, volumeKg: 0, seconds: 0, maxSeconds: 0 };
-  for (const s of exerciseSessions(exerciseId)) {
-    const d = dayOf(s.date);
-    if ((fromDay && d < fromDay) || (toDay && d > toDay)) continue;
-    t.sessions++;
-    for (const x of s.sets) {
-      if (x.kind === 'empty') continue;
-      t.sets++;
-      if (x.reps > 0) t.reps += x.reps;
-      if (x.kind === 'normal' && x.reps > 0 && x.weightKg > 0) t.volumeKg += x.weightKg * x.reps;
-      if (x.kind === 'time' && x.seconds > 0) {
-        t.seconds += x.seconds;
-        if (x.seconds > t.maxSeconds) t.maxSeconds = x.seconds;
-      }
-    }
-  }
-  return t;
-}
-
-/**
  * Serije, ki so ob svojem času presegle dotedanji rekord (isto pravilo kot
- * personalRecord). Vrne Set ključev `${workoutId}:${indeks serije}`.
+ * personalRecord); prvi trening z vajo še nima česa preseči. Vrne Set ključev `${workoutId}:${indeks serije}`.
  */
 export function recordSetKeys(exerciseId) {
   const keys = new Set();
   let best = null;
   for (const s of exerciseSessions(exerciseId).reverse()) {
+    const hadRecord = !!best;
     s.sets.forEach((x, i) => {
-      if (!countsForStrength(x) || x.weightKg == null) return;
-      if (!best || x.weightKg > best.weightKg || (x.weightKg === best.weightKg && x.reps > best.reps)) {
-        if (best) keys.add(`${s.workoutId}:${i}`);
-        best = { weightKg: x.weightKg, reps: x.reps };
+      if (!countsForStrength(x)) return;
+      const kg = x.weightKg || 0;
+      if (!best || kg > best.weightKg || (kg === best.weightKg && x.reps > best.reps)) {
+        if (hadRecord) keys.add(`${s.workoutId}:${i}`);
+        best = { weightKg: kg, reps: x.reps };
       }
     });
   }
@@ -802,7 +825,7 @@ export function removeBodyweight(id) {
 }
 
 // ---------- koraki ----------
-// Ena ročna številka na dan (iz Zdravja na telefonu). Strava korakov nikoli ne doda.
+// Ena ročna številka na dan (iz Zdravja na telefonu).
 
 export function listSteps() {
   return [...data.stepsEntries].sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -832,7 +855,7 @@ export function strideCm() {
 /**
  * Ocena kalorij hoje iz korakov: koraki × 0,04 × (teža / 70).
  * Teža je zadnja vpisana do tega dne. Razdalja (km) je samo za prikaz in je
- * null, dokler ni v nastavitvah dolžine koraka ali višine.
+ * null, dokler ni v nastavitvah višine.
  * Vrne { kcal, km } ali null, če ni vpisane teže.
  */
 export function stepsEnergy(steps, day = todayIso()) {
@@ -856,27 +879,13 @@ export function removeSteps(id) {
   persist();
 }
 
-/**
- * Prebere korake iz vpisanega besedila, npr. "8432", "8.432", "8 432",
- * po želji z datumom ("2026-11-11 8432", "11. 11. 2026: 8.432").
- * Vrne { day, steps } ali null. Brez datuma je dan danes.
- */
-export function parseStepsText(text) {
-  let t = String(text || '').trim();
-  if (!t) return null;
-  let day = null;
-  const iso = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
-  const sl = !iso && t.match(/(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})/);
-  if (iso) { day = `${iso[1]}-${pad(+iso[2])}-${pad(+iso[3])}`; t = t.replace(iso[0], ' '); }
-  else if (sl) { day = `${sl[3]}-${pad(+sl[2])}-${pad(+sl[1])}`; t = t.replace(sl[0], ' '); }
-  const m = t.match(/\d[\d.,\s  ']*/);
+/** Prebere korake: "8432", "8.432", "8 432". Vrne število ali null. */
+export function parseSteps(text) {
+  const m = String(text || '').match(/\d[\d.,\s\u00a0\u202f']*/);
   if (!m) return null;
   // Decimalni del (",5" ali ".0") odreže; ostale pike, vejice in presledki so ločila tisočic.
-  const digits = m[0].trim().replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '');
-  const steps = parseInt(digits, 10);
-  if (!Number.isFinite(steps) || steps > 200000) return null;
-  if (day && isNaN(new Date(day + 'T12:00:00'))) day = null;
-  return { day: day || todayIso(), steps };
+  const steps = parseInt(m[0].trim().replace(/[.,]\d{1,2}$/, '').replace(/\D/g, ''), 10);
+  return steps <= 200000 ? steps : null;
 }
 
 // ---------- meritve ----------
@@ -926,7 +935,8 @@ export function removeMeasurementEntry(id) {
 // ---------- cardio ----------
 
 export function listCardio() {
-  return [...data.cardioEntries].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  // Obrnjeno, da je pri istem dnevu prvi zadnji vpis.
+  return [...data.cardioEntries].reverse().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
 export function addCardio(entry) {
@@ -976,11 +986,6 @@ export function setCardioTypeHidden(name, hidden) {
   if (hidden) list.push(k);
   data.settings.hiddenCardioTypes = list;
   persist();
-}
-
-/** Ali je aktivnost s Strave že uvožena (da se ne podvoji). */
-export function hasStravaActivity(stravaId) {
-  return data.cardioEntries.some((c) => c.stravaId != null && String(c.stravaId) === String(stravaId));
 }
 
 // ---------- prehrana ----------
@@ -1092,12 +1097,18 @@ export function searchFoods(query, limit = 60) {
   const q = normalizeName(query);
   const all = [...data.foods, ...BUILTIN_FOODS];
   if (!q) return [...all].sort(byName).slice(0, limit);
+  // Zadnja skupina: vse besede v katerem koli vrstnem redu, brez končnic ("riž kuhan", "jajca" → Jajce).
+  const stems = q.split(/[\s,]+/).filter(Boolean).map((w) => w.slice(0, w.length > 5 ? -2 : w.length > 4 ? -1 : undefined));
   const a = [], b = [], c = [];
   for (const f of all) {
     const n = normalizeName(f.name);
+    const words = n.split(/[\s,(]+/);
     if (n.startsWith(q)) a.push(f);
-    else if (n.split(/[\s,(]+/).some((w) => w.startsWith(q))) b.push(f);
-    else if (n.includes(q) || (f.brand && normalizeName(f.brand).includes(q))) c.push(f);
+    else if (words.some((w) => w.startsWith(q))) b.push(f);
+    else {
+      if (f.brand) words.push(...normalizeName(f.brand).split(/[\s,(]+/));
+      if (n.includes(q) || stems.every((s) => words.some((w) => w.startsWith(s)))) c.push(f);
+    }
   }
   // "piš" najde tudi "Pistacije"; ime, ki se ujema s šumniki vred, gre naprej.
   const raw = String(query).toLowerCase().trim();
@@ -1133,29 +1144,45 @@ export function addFoodEntry({ date = todayIso(), meal, foodId, qty, unit = 'g' 
   const q = num(qty);
   const per = food && foodPer(food, unit);
   if (!food || !per || !(q > 0) || !getMeal(date, meal)) return null;
-  const e = cleanFoodEntry({
-    date, meal, foodId, name: food.name, qty: q, unit,
-    unitLabel: food.unit ? food.unit.label : null, unitGrams: food.unit ? food.unit.grams : null, per,
-  });
-  if (!e) return null;
+  return addFoodItems(date, meal, [foodItem(food, q, unit)])[0] || null;
+}
+
+/** Živilo s količino: { foodId, name, qty, unit, unitLabel, unitGrams, per } (per = vrednosti na 1 g ali 1 enoto). */
+export function foodItem(food, qty, unit) {
+  return {
+    foodId: food.id, name: food.name, qty, unit,
+    unitLabel: food.unit ? food.unit.label : null, unitGrams: food.unit ? food.unit.grams : null, per: foodPer(food, unit),
+  };
+}
+
+/**
+ * Doda več živil v obrok naenkrat (moj obrok) ali enkraten vnos brez živila na seznamu
+ * (ocena s slike: foodId prazen). Vrne dodane vnose.
+ */
+export function addFoodItems(date, meal, items) {
+  if (!getMeal(date, meal)) return [];
+  const now = Date.now();
+  // createdAt po vrsti, da ostane vrstni red živil.
+  const added = items.map((x, i) => cleanFoodEntry({ ...x, id: newId(), date, meal, createdAt: new Date(now + i).toISOString() })).filter(Boolean);
+  if (!added.length) return [];
   ensureDayMeals(date);
-  data.foodEntries.push(e);
+  data.foodEntries.push(...added);
   persist();
-  return e;
+  return added;
 }
 
 /** Popravi količino, enoto ali obrok. Nova enota vzame vrednosti iz živila, če še obstaja. */
+/** Vrednosti vzame od živila, kot je zdaj (to kaže tudi okno); vnosi, ki jih nihče ne odpre, ostanejo. */
 export function updateFoodEntry(id, patch) {
   const e = data.foodEntries.find((x) => x.id === id);
   if (!e) return false;
-  if (patch.unit && patch.unit !== e.unit) {
-    const food = getFood(e.foodId);
-    const per = food && foodPer(food, patch.unit);
-    if (!per) return false;
-    e.unit = patch.unit;
-    e.per = per;
-  }
-  if ('qty' in patch) { const q = num(patch.qty); if (!(q > 0)) return false; e.qty = q; }
+  const qty = 'qty' in patch ? num(patch.qty) : e.qty;
+  const unit = patch.unit || e.unit;
+  const food = getFood(e.foodId);
+  const item = food && foodItem(food, qty, unit);
+  if (!(qty > 0) || (unit !== e.unit && !(item && item.per))) return false;
+  if (item && item.per) Object.assign(e, { unit, per: item.per, unitLabel: item.unitLabel, unitGrams: item.unitGrams });
+  e.qty = qty;
   if (patch.meal && getMeal(e.date, patch.meal)) e.meal = patch.meal;
   persist();
   return true;
@@ -1227,6 +1254,45 @@ export function updateFood(id, input) {
 /** Izbriše lastno živilo; pretekli vnosi ostanejo (imajo svoje vrednosti). */
 export function removeFood(id) {
   data.foods = data.foods.filter((f) => f.id !== id);
+  persist();
+}
+
+// ---------- moji obroki ----------
+// Shranjena skupina živil s količinami ("Jajca zajtrk": 3 jajca, 1 toast), ki se doda naenkrat.
+
+function cleanSavedMeal(m) {
+  m = m || {};
+  const name = str(m.name).trim().replace(/\s+/g, ' ');
+  // Postavka je kot vnos hrane, samo brez dneva in obroka.
+  const items = arr(m.items).map((x) => cleanFoodEntry({ ...x, date: '2000-01-01' })).filter(Boolean)
+    .map(({ foodId, name: n, qty, unit, unitLabel, unitGrams, per }) => ({ foodId, name: n, qty, unit, unitLabel, unitGrams, per }));
+  return name && items.length ? { id: str(m.id) || newId(), name, items, createdAt: str(m.createdAt, new Date().toISOString()) } : null;
+}
+
+/** Moji obroki po abecedi. Vrednosti sledijo živilu, dokler je na seznamu. */
+export function listSavedMeals() {
+  return [...data.savedMeals].sort(byName).map((m) => ({
+    ...m,
+    items: m.items.map((x) => {
+      const food = getFood(x.foodId);
+      return food && foodPer(food, x.unit) ? foodItem(food, x.qty, x.unit) : { ...x };
+    }),
+  }));
+}
+
+/** Shrani nov obrok (id null) ali prepiše obstoječega. Vrne ga ali null (brez imena ali živil). */
+export function saveSavedMeal({ id = null, name, items }) {
+  const old = id && data.savedMeals.find((m) => m.id === id);
+  const m = cleanSavedMeal({ id: old ? id : newId(), name, items, createdAt: old ? old.createdAt : undefined });
+  if (!m) return null;
+  if (old) data.savedMeals[data.savedMeals.indexOf(old)] = m;
+  else data.savedMeals.push(m);
+  persist();
+  return m;
+}
+
+export function removeSavedMeal(id) {
+  data.savedMeals = data.savedMeals.filter((m) => m.id !== id);
   persist();
 }
 
@@ -1330,6 +1396,33 @@ export function weekStreak() {
   return streak;
 }
 
+/**
+ * Povprečja po tednih (ponedeljek–nedelja), najnovejši prvi, samo tedni s podatki:
+ * [{ from, to, kg, weighIns, kcal, protein, foodDays }]. Hrana šteje samo dneve z vnosi
+ * in brez današnjega, ker ta še ni končan.
+ */
+export function weeklyAverages() {
+  const today = todayIso();
+  const weeks = new Map();
+  const week = (day) => {
+    const from = weekStart(day);
+    if (!weeks.has(from)) weeks.set(from, { from, to: shiftDay(from, 6), kgSum: 0, weighIns: 0, kcalSum: 0, proteinSum: 0, days: new Set() });
+    return weeks.get(from);
+  };
+  for (const b of data.bodyweightEntries) { const w = week(b.date); w.kgSum += b.weightKg; w.weighIns++; }
+  for (const e of data.foodEntries) {
+    if (e.date >= today) continue;
+    const w = week(e.date), x = entryTotals(e);
+    w.kcalSum += x.kcal; w.proteinSum += x.protein; w.days.add(e.date);
+  }
+  const avg = (sum, n) => (n ? sum / n : null);
+  return [...weeks.values()].sort((a, b) => (a.from < b.from ? 1 : -1)).map((w) => ({
+    from: w.from, to: w.to,
+    kg: avg(w.kgSum, w.weighIns), weighIns: w.weighIns,
+    kcal: avg(w.kcalSum, w.days.size), protein: avg(w.proteinSum, w.days.size), foodDays: w.days.size,
+  }));
+}
+
 export function shiftDay(day, delta) {
   const d = new Date(day + 'T12:00:00');
   d.setDate(d.getDate() + delta);
@@ -1348,25 +1441,28 @@ export function cardioTotals(fromDay, toDay) {
   return t;
 }
 
-export function workoutsBetween(fromDay, toDay) {
-  return data.workouts.filter((w) => {
-    const d = dayOf(w.date);
-    return d >= fromDay && d <= toDay;
-  }).length;
-}
-
 // ---------- varnostna kopija ----------
 
 export function exportJson() { return JSON.stringify(data, null, 1); }
+export function backupName() { return `trening-kopija-${todayIso()}.json`; }
 
 const BACKUP_EVERY_DAYS = 30;
 const BACKUP_SNOOZE_DAYS = 3;
 
 /** Kopija je narejena: naslednji opomnik čez 30 dni. */
-export function markBackupDone() {
-  data.settings.lastBackupAt = todayIso();
+export function markBackupDone(day = todayIso()) {
+  data.settings.lastBackupAt = day;
   data.settings.backupRemindOn = shiftDay(todayIso(), BACKUP_EVERY_DAYS);
   persist();
+}
+
+/** Kopija na Drive gre enkrat na teden (od ponedeljka); ročni izvoz je ne nadomesti. */
+export function markDriveDone(day) {
+  data.settings.lastDriveAt = day;
+  markBackupDone(day);
+}
+export function driveBackupDue() {
+  return !(data.settings.lastDriveAt >= weekStart(todayIso()));
 }
 
 /** "Kasneje": opomnik se vrne čez nekaj dni. */
@@ -1380,14 +1476,19 @@ export function snoozeBackupReminder() {
  * da prazen telefon ne opominja za prazno kopijo.
  */
 export function backupReminderDue() {
-  const s = summary();
-  if (!s.workouts && !s.cardio && !s.bodyweight && !s.steps) return false;
+  if (!hasData()) return false;
   if (!data.settings.backupRemindOn) {
     data.settings.backupRemindOn = shiftDay(todayIso(), BACKUP_EVERY_DAYS);
     persist();
     return false;
   }
   return todayIso() >= data.settings.backupRemindOn;
+}
+
+/** Ali je v aplikaciji sploh kaj, kar bi bilo škoda izgubiti. */
+export function hasData() {
+  const s = summary();
+  return s.workouts + s.cardio + s.bodyweight + s.steps + s.food + data.measurementEntries.length > 0;
 }
 
 export function lastBackupDay() { return data.settings.lastBackupAt || null; }
@@ -1408,14 +1509,23 @@ export function readBackup(text) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error('not-json'); }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.workouts)) throw new Error('not-a-backup');
+  if (parsed.app === 'gymapp' && parsed.schemaVersion > SCHEMA_VERSION) throw new Error('newer');
   const d = migrate(parsed);
   return { data: d, counts: summary(d), legacy: parsed.app !== 'gymapp' };
 }
 
+/** Zamenja vse podatke s kopijo. Vrne false (in pusti stare), če se ne dajo shraniti. */
 export function applyBackup(d) {
-  const accent = data.settings.accent;
+  const old = data;
   data = d;
-  // Uvoz stare kopije nima barve; obdrži trenutno.
-  if (!data.settings.accent) data.settings.accent = accent;
-  persist();
+  // Stara aplikacija nastavitev ni imela: ostanejo trenutne (barva, cilji, višina).
+  if (!data.settings.accent) data.settings = { ...old.settings };
+  data.settings.lastBackupAt = todayIso();
+  data.settings.backupRemindOn = shiftDay(todayIso(), BACKUP_EVERY_DAYS);
+  const bad = unreadable;
+  unreadable = null;
+  if (persist()) return true;
+  unreadable = bad;
+  data = old;
+  return false;
 }

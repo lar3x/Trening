@@ -17,7 +17,6 @@ colors:
   accent-red: "#c4261f"
   accent-red-deep: "#661714"
   accent-red-text: "#ff6f66"
-  strava-orange: "#fc5200"
 typography:
   title:
     fontFamily: "system-ui, -apple-system, SF Pro Text, Segoe UI, Roboto, sans-serif"
@@ -143,7 +142,7 @@ Radii 12 (set boxes), 16 (buttons, fields), 22 (cards), 24 (exercise cards), 28 
 ## Components
 
 ### Home
-Greeting by time of day. Week card (glow card): "Ta teden", count and total duration, streak pill, seven day circles (accent with a check on training days, accent ring today). A divider that fades at both ends. "Začni trening" with glass pills "Arhiv" and "+ Nov". Templates as a borderless list: name, when last done, first three exercises; a round play button, accent on the template not done for the longest. Then "Zadnji treningi" with "Ponovi".
+Greeting by time of day. Week card (glow card): one line "N treningov / ta teden" and seven day circles (accent with a check on training days, accent ring today). A divider that fades at both ends. "Začni trening" with the glass pill "+ Nov". Templates as a borderless list: name, when last done, first three exercises; a round play button, accent on the template not done for the longest. A quiet "Arhiv treningov" button at the bottom.
 
 ### Exercise card (signature)
 Dark glass with an accent corner glow. Head: grip (when more than one exercise), name, ⋯ menu (includes "Statistika vaje"). Set rows exactly as in the old app, no checkmarks:
@@ -162,13 +161,13 @@ Same readout as the line chart (big value of the highlighted bar, "ta teden · p
 Glow card: "Ta teden", one hero number (km, or time when there is no distance) at 40/750 with a small unit, then a seam and three columns (aktivnosti, čas as "2:35 h", porabljeno kcal). Number and unit always sit together; nothing is truncated.
 
 ### Prehrana (`#/prehrana`, past day `#/prehrana/<YYYY-MM-DD>`)
-Glow day card: round glass prev/next buttons around "Danes"/"Včeraj"/date (next disabled on today); a 136px ring (accent-text → accent gradient, white 8 % track) with the kcal left in the centre ("kcal čez cilj" in accent-text when over), Pojedeno and Cilj beside it; without a goal, eaten kcal and a soft "Nastavi dnevni cilj" button. Under a seam three macros (value / goal g, 6px bar). Then one card per meal (Zajtrk, Kosilo, Večerja, Prigrizki): name and kcal, rows with name, amount and protein, kcal right; a soft "+ Dodaj" (dashed when the meal is empty). Picker sheet: search, a soft full-width "Skeniraj črtno kodo", segmented Zadnje / Moje / Vse (hidden while searching), rows with "zadnjič" and a round soft + that adds last time's amount in one tap; the picker stays open for more and says "Dodano: n · kcal". Amount sheet: per-100 g line, unit segmented (grami / kos) when both exist, −/+ glass buttons around a 64px dark well, quick chips, the "zadnjič" box (tap copies), four nutrient tiles (kcal with accent glow), meal segmented, primary "Dodaj v …".
+Glow day card: round glass prev/next buttons around "Danes"/"Včeraj"/date (next disabled on today); a 136px ring (accent-text → accent gradient, white 8 % track) with the kcal left in the centre ("kcal čez cilj" in accent-text when over), Pojedeno and Cilj beside it; without a goal, eaten kcal and a soft "Nastavi dnevni cilj" button. Under a seam three macros (value / goal g, 6px bar). Then one card per meal (Zajtrk, Kosilo, Večerja, Prigrizki): name and kcal, rows with name, amount and protein, kcal right; a soft "+ Dodaj" (dashed when the meal is empty). Picker sheet: search, two soft buttons side by side ("Slikaj obrok", "Črtna koda"), segmented Zadnje / Moje / Vse (hidden while searching), rows with "zadnjič" and a round soft + that adds last time's amount in one tap; the picker stays open for more and says "Dodano: n · kcal". Amount sheet: per-100 g line, unit segmented (grami / kos) when both exist, −/+ glass buttons around a 64px dark well, quick chips, the "zadnjič" box (tap copies), four nutrient tiles (kcal with accent glow), meal segmented, primary "Dodaj v …". Photo sheet: the photo, optional description, primary "Oceni"; then the four nutrient tiles, one row per ingredient (name and kcal, grams field, remove), meal name, "Dodaj".
 
 ### Barcode sheet
 "Črtna koda": a 4:3 camera view with an accent-text frame and dimmed surroundings, one centred status line, and always below it the manual number field with "Poišči". Without a camera the view disappears and the status line says why. The product form is the own-food form plus brand; a value missing from Open Food Facts is an empty field with a dashed accent border, never 0. Code and source ("Podatki: Open Food Facts (ODbL)") sit under the save button.
 
 ### Exercise stats (`#/napredek/vaja/<id>`)
-Period segmented control (30 dni / 3 mes. / Leto / Vse); four tiles with ring icons (Rekord with accent glow, Serije, Ponovitve or Skupni čas, Volumen / Najdaljši čas / Zadnja elastika) and a delta to the previous equal period; a heatmap of sets (rows) by the last 12 sessions (columns), brighter = heavier, glowing = record; the 1RM line chart; the last five sessions as set pills.
+One PR tile with a ring icon and accent glow; the month calendar "Kdaj sem jo delala" (tap a day to read its sets, trophy = new PR); the 1RM line chart with a period segmented control.
 
 ### Buttons
 Primary: accent fill with a soft accent shadow. Default/secondary/ghost: glass. Soft: accent 16 % tint with accent text (in-card "+ Serija"). Dashed: transparent with a dashed seam ("Dodaj vajo"). Every pressable scales slightly on press in 140ms.

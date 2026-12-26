@@ -2,8 +2,8 @@
 // izbranega dne, ocena 1RM. Ni svoj zavihek: usmeri ga Napredek.
 import * as store from '../store.js';
 import {
-  h, subHeader, iconButton, iconEl, actionSheet, confirmSheet, promptSheet, toast, undoToast,
-  fmt, fmtClock, fmtRelative, fmtDateLong, monthName, plural,
+  h, subHeader, iconButton, iconEl, actionSheet, confirmSheet, undoToast,
+  fmt, fmtClock, fmtRelative, fmtDateLong, fmtDayMonth, monthName, plural, MONTHS_GEN, WEEK_LETTERS,
 } from '../ui.js';
 import { lineChart, filterPeriod } from '../chart.js';
 import { setLabels, BAND_INFO, renameExercise, mergeExercisePicker } from './training.js';
@@ -17,7 +17,6 @@ const PERIODS = [
 ];
 let period = '1m';
 
-const MONTHS_GENITIVE = ['januarja', 'februarja', 'marca', 'aprila', 'maja', 'junija', 'julija', 'avgusta', 'septembra', 'oktobra', 'novembra', 'decembra'];
 
 // Koledar vaje: prikazan mesec ('YYYY-MM') in izbran dan; ob drugi vaji se ponastavita.
 let calFor = null, calMonth = null, calDay = null;
@@ -54,10 +53,11 @@ export function renderExerciseStats(root, ctx, id) {
   const strength = sessions.some((s) => s.sets.some(store.countsForStrength));
   const kind = strength ? 'normal' : kinds.has('time') ? 'time' : kinds.has('band') ? 'band' : 'normal';
 
-  const tiles = h('div', { class: 'stat-tiles stat-tiles--one' }, recordTile(ex, sessions, kind));
-  body.append(tiles);
+  body.append(recordTile(ex, sessions, kind));
   body.append(calendarCard(ex, sessions));
-  if (strength) body.append(oneRmCard(ctx, ex));
+  // Brez teže (samo ponovitve) ocene 1RM ni.
+  const { points, needsBodyweight } = store.strengthSeries(id);
+  if (points.length || (strength && needsBodyweight)) body.append(oneRmCard(ctx, ex));
 }
 
 /** "v treningu Legs · 24-krat od marca" */
@@ -67,7 +67,7 @@ function subtitle(sessions) {
   for (const s of sessions) names.set(s.name, (names.get(s.name) || 0) + 1);
   const top = [...names.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const first = new Date(sessions[sessions.length - 1].date);
-  const since = MONTHS_GENITIVE[first.getMonth()] + (first.getFullYear() !== new Date().getFullYear() ? ` ${first.getFullYear()}` : '');
+  const since = MONTHS_GEN[first.getMonth()] + (first.getFullYear() !== new Date().getFullYear() ? ` ${first.getFullYear()}` : '');
   return `v treningu ${top} · ${sessions.length}-krat od ${since}`;
 }
 
@@ -77,26 +77,26 @@ function subtitle(sessions) {
 
 function recordTile(ex, sessions, kind) {
   if (kind === 'time') {
-    const best = store.exerciseTotals(ex.id).maxSeconds;
-    return tile('trophy', 'PR', best ? fmtClock(best) : '—', sub(null, 'najdaljši čas'), true);
+    const best = Math.max(0, ...sessions.flatMap((s) => s.sets.map((x) => (x.kind === 'time' && x.seconds) || 0)));
+    return tile(best ? fmtClock(best) : '—', sub(null, 'najdaljši čas'));
   }
   if (kind === 'band') {
     let best = null;
     for (const s of sessions) for (const x of s.sets) if (x.kind === 'band' && x.reps > 0 && (!best || x.reps > best.reps)) best = { ...x, date: s.date };
-    return tile('trophy', 'PR', best ? ['×', ` ${best.reps}`] : '—',
-      sub(best ? h('b', null, fmtRelative(best.date)) : null, best && best.band ? BAND_INFO[best.band].name : 'največ ponovitev'), true);
+    return tile(best ? ['×', ` ${best.reps}`] : '—',
+      sub(best ? h('b', null, fmtRelative(best.date)) : null, best && best.band ? BAND_INFO[best.band].name : 'največ ponovitev'));
   }
   const pr = store.personalRecord(ex.id);
   const { points } = store.strengthSeries(ex.id);
   const best1rm = points.length ? Math.max(...points.map((pt) => pt.value)) : null;
-  if (!pr) return tile('trophy', 'PR', '—', sub(null, 'še ni serije s težo'), true);
-  return tile('trophy', 'PR', pr.weightKg ? [`${fmt(pr.weightKg, 2)} kg`, h('small', null, `× ${pr.reps}`)] : [String(pr.reps), h('small', null, 'pon')],
-    sub(h('b', null, fmtRelative(pr.date)), best1rm ? `ocena 1RM ${fmt(best1rm, 0)} kg` : ''), true);
+  if (!pr) return tile('—', sub(null, 'še ni serije s ponovitvami'));
+  return tile(pr.weightKg ? [`${fmt(pr.weightKg, 2)} kg`, h('small', null, `× ${pr.reps}`)] : [String(pr.reps), h('small', null, 'pon')],
+    sub(h('b', null, fmtRelative(pr.date)), best1rm ? `ocena 1RM ${fmt(best1rm, 0)} kg` : ''));
 }
 
-function tile(iconName, title, value, subEl, hi = false) {
-  return h('div', { class: `card stat-tile${hi ? ' stat-tile--hi' : ''}` },
-    h('div', { class: 'stat-tile__head' }, h('span', { class: 'ring' }, iconEl(iconName, 16)), title),
+function tile(value, subEl) {
+  return h('div', { class: 'card stat-tile' },
+    h('div', { class: 'stat-tile__head' }, h('span', { class: 'ring' }, iconEl('trophy', 16)), 'PR'),
     h('div', { class: 'stat-tile__val' }, value),
     subEl);
 }
@@ -109,7 +109,6 @@ function sub(strong, text) {
 // Kdaj sem jo delala: koledar, pod njim serije izbranega dne
 // ---------------------------------------------------------------------------
 
-const WEEKDAY_LETTERS = ['P', 'T', 'S', 'Č', 'P', 'S', 'N'];
 
 function calendarCard(ex, sessions) {
   const records = store.recordSetKeys(ex.id);
@@ -132,7 +131,7 @@ function calendarCard(ex, sessions) {
     const [y, m] = calMonth.split('-').map(Number);
     const days = new Date(y, m, 0).getDate();
     const lead = (new Date(y, m - 1, 1, 12).getDay() + 6) % 7;
-    const grid = h('div', { class: 'mcal' }, WEEKDAY_LETTERS.map((x) => h('span', { class: 'mcal__wd', 'aria-hidden': 'true' }, x)));
+    const grid = h('div', { class: 'mcal' }, WEEK_LETTERS.map((x) => h('span', { class: 'mcal__wd', 'aria-hidden': 'true' }, x)));
     for (let i = 0; i < lead; i++) grid.append(h('span', { class: 'mcal__d is-out', 'aria-hidden': 'true' }));
     for (let d = 1; d <= days; d++) {
       const k = `${calMonth}-${String(d).padStart(2, '0')}`;
@@ -142,7 +141,7 @@ function calendarCard(ex, sessions) {
       grid.append(done
         ? h('button', {
           class: cls, type: 'button', 'aria-pressed': String(k === calDay),
-          'aria-label': `${d}. ${MONTHS_GENITIVE[m - 1]}${prDays.has(k) ? ', nov PR' : ''}, pokaži serije`,
+          'aria-label': `${fmtDayMonth(k)}${prDays.has(k) ? ', nov PR' : ''}, pokaži serije`,
           onclick: () => { calDay = k; paint(); },
         }, String(d), badge)
         : h('span', { class: cls }, String(d)));

@@ -1,5 +1,5 @@
 // Grafi v SVG. Brez knjižnic: dovolj sta črtni graf skozi čas in stolpci po tednih.
-import { h, fmt, fmtDay, fmtDate, fmtDayMonth, fmtDayShort } from './ui.js';
+import { h, fmt, fmtDate, fmtDayMonth, fmtDayShort } from './ui.js';
 import { shiftDay, todayIso } from './store.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -115,7 +115,7 @@ export function lineChart(points, { unit = '', digits = 1, minSpan = 1, empty = 
       const round = Number(fmt(Math.abs(diff), digits).replace(',', '.'));
       note.append(
         h('b', { class: diff < 0 ? 'is-down' : '' }, round ? `${diff > 0 ? '↑' : '↓'} ${fmt(Math.abs(diff), digits)} ${unit}` : 'enako'),
-        ` od ${fmtDayMonth(points[0].date)}`);
+        ` od ${(points[0].date.slice(0, 4) === last.date.slice(0, 4) ? fmtDayMonth : fmtDate)(points[0].date)}`);
     } else {
       note.append(fmtDate(last.date));
     }
@@ -150,7 +150,7 @@ export function lineChart(points, { unit = '', digits = 1, minSpan = 1, empty = 
  * bars = [{ label: kratka oznaka pod stolpcem, title: daljši opis za dotik, value, highlight }]
  * current: opis zadnjega stolpca ("ta teden"), per: enota povprečja ("na teden").
  */
-export function barChart(bars, { unit = '', digits = 0, empty = 'Ni podatkov.', current = '', per = '', avgNonZero = false, format = null } = {}) {
+export function barChart(bars, { unit = '', digits = 0, empty = 'Ni podatkov.', current = '', per = '', avgNonZero = false, avgFrom = 0, format = null } = {}) {
   const show = format || ((v) => fmt(v, digits));
   const wrap = h('div', { class: 'chart chart--bars' });
   const max = Math.max(0, ...bars.map((b) => b.value));
@@ -159,7 +159,7 @@ export function barChart(bars, { unit = '', digits = 0, empty = 'Ni podatkov.', 
     return wrap;
   }
   const W = 340, H = 132, T = 6, B = 24;
-  const gap = bars.length > 10 ? 6 : 10;
+  const gap = bars.length > 60 ? 1 : bars.length > 30 ? 2 : bars.length > 10 ? 6 : 10;
   const bw = (W - gap * (bars.length - 1)) / bars.length;
   const uid = Math.random().toString(36).slice(2, 7);
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart__svg', role: 'img', 'aria-label': `Stolpčni graf, ${current} ${show(bars[bars.length - 1].value)} ${unit}` });
@@ -198,7 +198,7 @@ export function barChart(bars, { unit = '', digits = 0, empty = 'Ni podatkov.', 
   const value = h('p', { class: 'chart__value' });
   const note = h('p', { class: 'chart__note' });
   // Pri korakih dan brez vpisa ni 0 korakov: takrat povprečje šteje samo dneve z vrednostjo.
-  const counted = avgNonZero ? bars.filter((b) => b.value > 0) : bars;
+  const counted = avgNonZero ? bars.filter((b) => b.value > 0) : bars.slice(avgFrom);
   const avg = counted.reduce((sum, b) => sum + b.value, 0) / Math.max(1, counted.length);
   const setValue = (v) => { value.innerHTML = ''; value.append(show(v), h('small', null, unit)); };
   // Pokaže se poudarjeni stolpec (npr. zadnji dan z vpisom), sicer zadnji.

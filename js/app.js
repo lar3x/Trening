@@ -2,9 +2,10 @@
 // Nov zaslon = nova datoteka v js/screens/ + ena vrstica v SCREENS.
 import { applyAccent } from './theme.js';
 import { icon } from './icons.js';
-import { h, closeAllSheets, openSheet, fmtDate } from './ui.js';
+import { h, closeAllSheets, openSheet, confirmSheet, fmtDate } from './ui.js';
 import * as store from './store.js';
-import { exportBackup } from './settings.js';
+import { exportBackup, saveFile } from './settings.js';
+import { autoBackup } from './drive.js';
 import { screen as training } from './screens/training.js';
 import { screen as cardio } from './screens/cardio.js';
 import { screen as nutrition } from './screens/nutrition.js';
@@ -24,7 +25,10 @@ function parse() {
   return { s, params: parts.slice(1), key: parts.join('/') };
 }
 
-function render({ keepScroll = false, focus = null, scrollTo = null } = {}) {
+let renderedDay = null;
+
+function render({ keepScroll = false, scrollTo = null } = {}) {
+  renderedDay = store.todayIso();
   const { s, params, key } = parse();
   const top = keepScroll ? screenEl.scrollTop : 0;
   if (cleanup) { cleanup(); cleanup = null; }
@@ -34,7 +38,6 @@ function render({ keepScroll = false, focus = null, scrollTo = null } = {}) {
   const result = s.render(screenEl, ctx, params);
   if (typeof result === 'function') cleanup = result;
   screenEl.scrollTop = top;
-  if (focus) { const el = screenEl.querySelector(focus); if (el) el.focus({ preventScroll: false }); }
   if (scrollTo) { const el = screenEl.querySelector(scrollTo); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
   if (current !== key) {
     current = key;
@@ -58,13 +61,13 @@ function buildTabbar() {
 applyAccent();
 buildTabbar();
 if (!location.hash) history.replaceState(null, '', '#/trening');
-// Nastavitve (npr. višina) javijo spremembo, ki vpliva na prikaz.
 // Brez povečave z dvema prstoma: Safari meta user-scalable=no ne upošteva vedno, kretnje pa se dajo ustaviti.
 for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 }
 document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
+// Nastavitve (npr. višina) javijo spremembo, ki vpliva na prikaz.
 window.addEventListener('app:rerender', () => render({ keepScroll: true }));
 window.addEventListener('hashchange', (e) => {
   // Podzasloni (npr. statistika vaje) vedo, kam vodi "nazaj".
@@ -74,8 +77,13 @@ window.addEventListener('hashchange', (e) => {
 });
 render();
 
-// Ob vrnitvi v aplikacijo (zaklenjen telefon v telovadnici) osveži prikaz.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.body.classList.contains('has-sheet') && !document.activeElement.matches('input, textarea')) render({ keepScroll: true }); });
+// Ob vrnitvi v aplikacijo na nov dan: vnos bi sicer šel na včerajšnjega. Isti dan se ne izriše
+// znova, ker bi to pobrisalo izbrani datum in še neshranjen vnos.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || renderedDay === store.todayIso()) return;
+  closeAllSheets();
+  render({ keepScroll: true });
+});
 
 // Opomnik za varnostno kopijo: na 30 dni, ob zagonu, nikoli sredi treninga.
 function backupReminder() {
@@ -91,15 +99,38 @@ function backupReminder() {
         h('button', { class: 'btn btn--primary', type: 'button', onclick: async () => { if (await exportBackup()) close(); } }, 'Izvozi zdaj'))),
   });
 }
-setTimeout(backupReminder, 800);
+setTimeout(() => { backupReminder(); autoBackup(); }, 800);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoBackup(); });
+
+// Podatkov ni bilo mogoče prebrati: nič se ne shrani, dokler jih ne izvoziš ali zavržeš.
+let unreadableOpen = false;
+function warnUnreadable() {
+  if (unreadableOpen) return;
+  unreadableOpen = true;
+  openSheet({
+    title: 'Podatkov ni mogoče prebrati',
+    sticky: true,
+    onClose: () => { unreadableOpen = false; },
+    body: (close) => h('div', { class: 'stack' },
+      h('p', { class: 'sheet__text' }, 'Zapis na telefonu je poškodovan. Najprej ga shrani kot datoteko, potem v nastavitvah uvozi zadnjo kopijo. Dokler ne izbereš, se nič ne prepiše in nič novega ne shrani.'),
+      h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: () => saveFile('trening-poskodovano.json', store.unreadableData()) }, 'Shrani datoteko'),
+      h('button', { class: 'btn btn--danger-ghost btn--block', type: 'button', onclick: async () => {
+        if (!(await confirmSheet({ title: 'Zavržem podatke?', message: 'Poškodovan zapis se izbriše. Tega ni mogoče razveljaviti.', confirmLabel: 'Zavrzi', danger: true }))) return;
+        store.discardUnreadable(); close();
+      } }, 'Zavrzi in začni na novo')),
+  });
+}
+if (store.unreadableData()) warnUnreadable();
 
 // Shranjevanje ni uspelo (poln pomnilnik, zasebni način): glasno, ne samo v konzolo.
 let saveWarningOpen = false;
 store.onSaveError(() => {
+  if (store.unreadableData()) { warnUnreadable(); return; }
   if (saveWarningOpen) return;
   saveWarningOpen = true;
   openSheet({
     title: 'Shranjevanje ni uspelo',
+    sticky: true,
     onClose: () => { saveWarningOpen = false; },
     body: (close) => h('div', { class: 'stack' },
       h('p', { class: 'sheet__text' }, 'Zadnja sprememba ni shranjena na telefon in se ob zaprtju aplikacije izgubi. Najverjetneje je pomnilnik brskalnika poln ali pa je odprta v zasebnem načinu. Takoj izvozi kopijo.'),

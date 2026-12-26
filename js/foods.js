@@ -4,7 +4,6 @@
 // francoske posebnosti so izpuščene. Teža enote ("1 kos = 55 g") je ocena, ne iz Ciquala.
 // Vrstica: [koda Ciqual, ime, kcal, beljakovine g, ogljikovi hidrati g, maščobe g, enota?, g na enoto?]
 // Manjkajoča vrednost v Ciqualu (npr. maščobe v sadju) je zapisana kot 0.
-export const FOODS_SOURCE = 'Ciqual 2025 (ANSES), CC BY 4.0';
 export const FOODS = [
   [36018,"Piščančje prsi, pečene",141,30.1,0,2],
   [36017,"Piščančje prsi, surove",110,23.4,0,1.5],
@@ -59,8 +58,9 @@ export const FOODS = [
   [19544,"Jogurt, posneti 0 %",43,4.4,5.8,0.3,"lonček",180],
   [19860,"Grški jogurt",103,3,3.7,8.2],
   [19724,"Beljakovinski jogurt, navadni",75,9.3,3.5,2.7,"lonček",150],
-  [19646,"Skuta",76,7.3,3.9,3.2],
-  [19644,"Skuta, posneta 0 %",48,7.3,4.2,0],
+  // Skuta je z deklaracij slovenskih izdelkov (Open Food Facts): v Ciqualu ima skoraj pol manj beljakovin.
+  [19646,"Skuta, nepasirana",157,13,2.7,10.5],
+  [19644,"Skuta, pusta",71,13,3.5,0.5],
   [12068,"Sirni namaz",225,6.3,3.3,20.7],
   [12069,"Sirni namaz, lahki",133,10.8,5.1,7.5],
   [19590,"Mocarela",227,16.5,0.7,17.7,"kos",125],
@@ -234,7 +234,7 @@ export const FOODS = [
   [24001,"Piškoti, navadni",438,7.1,74.9,11.5,"kos",8],
   [31101,"Žitna ploščica s sadjem",382,6.1,73.3,6.5,"kos",25],
   [31102,"Žitna ploščica s čokolado",407,6,70.3,10.9,"kos",25],
-  [9231,"Pokovka, brez olja",419,11,59.7,12.3],
+  [9231,"Pokovka, nesoljena",419,11,59.7,12.3],
   [9230,"Pokovka, soljena",477,8.3,50.2,24.6],
   [31060,"Gumijasti bonboni",339,4.9,76.9,0.5],
   [2070,"Pomarančni sok, 100 %",45,0.6,9.6,0.1,"kozarec",250],

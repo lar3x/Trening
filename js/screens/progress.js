@@ -2,12 +2,11 @@
 // in Statistika cardia (#/napredek/cardio). Arhiv treningov je pod TRENING.
 import * as store from '../store.js';
 import {
-  h, header, iconButton, iconEl, openSheet,
-  fmt, fmtRelative, fmtDuration, plural, monthName, fmtDayShort, fmtDayMonth,
+  h, pageHeader, subHeader, iconButton, iconEl, openSheet,
+  fmt, fmtRelative, fmtDuration, plural, monthName, fmtDayShort, fmtDayMonth, fmtHours, WEEK_LETTERS,
 } from '../ui.js';
 import { barChart, periodControl, PERIODS } from '../chart.js';
 import { openSettings } from '../settings.js';
-import { backHeader } from './archive.js';
 import { renderExerciseStats } from './exercise-stats.js';
 
 let period = '3m';
@@ -20,7 +19,6 @@ export const screen = {
   render(root, ctx, params) {
     // Stare povezave na arhiv vodijo na novo mesto pod TRENING.
     if (params[0] === 'arhiv') { location.replace('#/trening/' + params.map(encodeURIComponent).join('/')); return; }
-    if (params[0] === 'vaje') return renderExercises(root, ctx);
     if (params[0] === 'vaja' && params[1]) return renderExerciseStats(root, ctx, params[1]);
     if (params[0] === 'cardio') return renderCardioStats(root, ctx);
     return renderOverview(root, ctx);
@@ -30,7 +28,7 @@ export const screen = {
 // ---------------------------------------------------------------------------
 
 function renderOverview(root, ctx) {
-  root.append(header('chart', 'Napredek', iconButton('gear', 'Nastavitve', openSettings)));
+  root.append(pageHeader({ title: 'Napredek', right: [iconButton('gear', 'Nastavitve', openSettings)] }));
   const body = h('div', { class: 'content' });
 
   body.append(calendarCard(ctx));
@@ -95,7 +93,6 @@ function pickExercise() {
   });
 }
 
-const MONTHS_LOC = ['januarju', 'februarju', 'marcu', 'aprilu', 'maju', 'juniju', 'juliju', 'avgustu', 'septembru', 'oktobru', 'novembru', 'decembru'];
 let monthOffset = 0;   // 0 = ta mesec, -1 = prejšnji …
 
 /**
@@ -125,7 +122,7 @@ function calendarCard(ctx) {
   const streak = store.weekStreak();
 
   const grid = h('div', { class: 'mcal' },
-    ['P', 'T', 'S', 'Č', 'P', 'S', 'N'].map((x) => h('span', { class: 'mcal__wd', 'aria-hidden': 'true' }, x)));
+    WEEK_LETTERS.map((x) => h('span', { class: 'mcal__wd', 'aria-hidden': 'true' }, x)));
   const lead = (first.getDay() + 6) % 7;
   for (let i = 0; i < lead; i++) grid.append(h('span', { class: 'mcal__d is-out', 'aria-hidden': 'true' }));
   for (let d = 1; d <= days; d++) {
@@ -133,7 +130,7 @@ function calendarCard(ctx) {
     const wid = byDay.get(k);
     const c = cardio.has(k);
     const cls = `mcal__d${wid ? ' is-train' : ''}${c ? ' is-cardio' : ''}${k === today ? ' is-today' : ''}${k > today ? ' is-future' : ''}`;
-    const label = `${d}. ${MONTHS_LOC[m].replace(/u$/, 'a')}${wid ? ', trening' : ''}${c ? ', cardio' : ''}`;
+    const label = `${fmtDayMonth(k)}${wid ? ', trening' : ''}${c ? ', cardio' : ''}`;
     grid.append(wid
       ? h('a', { class: cls, href: `#/trening/arhiv/${wid}`, 'aria-label': `${label}, odpri trening` }, String(d))
       : h('span', { class: cls, 'aria-label': label }, String(d)));
@@ -163,7 +160,7 @@ function calendarCard(ctx) {
 // ---------------------------------------------------------------------------
 
 function renderCardioStats(root, ctx) {
-  root.append(backHeader('Statistika cardia', '#/napredek'));
+  root.append(subHeader({ back: '#/napredek', title: 'Statistika cardia' }));
   const body = h('div', { class: 'content' });
   root.append(body);
   if (!store.listCardio().length) {
@@ -182,17 +179,11 @@ function renderCardioStats(root, ctx) {
     h('b', { class: 'tabular' }, v, unit ? h('small', null, ` ${unit}`) : null), h('span', null, label));
   body.append(h('div', { class: 'cal-stats' },
     stat(fmt(t.distanceKm || 0, 1), 'km', 'skupaj', true),
-    stat(...hoursMin(t.durationSec), 'čas'),
+    stat(...fmtHours(t.durationSec), 'čas'),
     stat(String(t.count), null, plural(t.count, ['aktivnost', 'aktivnosti', 'aktivnosti', 'aktivnosti']))));
 
   body.append(cardioCard(ctx));
   body.append(byTypeCard(list));
-}
-
-/** 10380 s → ['2:53', 'h']; 2700 s → ['45', 'min']. */
-function hoursMin(sec) {
-  const m = Math.round((sec || 0) / 60);
-  return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'h'];
 }
 
 /** Po vrstah v obdobju: kolikokrat, km, čas in najdaljša razdalja. */
@@ -231,10 +222,13 @@ function cardioCard(ctx) {
       onclick: () => { cardioMetric = id; ctx.rerender(); },
     }, label)))));
 
-  const weeksByPeriod = { '1m': 5, '3m': 13, '1y': 26, all: 26 };
-  const n = weeksByPeriod[period] || 13;
   const today = store.todayIso();
   const thisWeek = store.weekStart(today);
+  // Isto obdobje kot seštevki nad grafom; največ dve leti tednov.
+  const oldest = store.listCardio().at(-1).date;
+  const { days } = PERIODS.find((x) => x.id === period);
+  const start = store.weekStart(days ? store.shiftDay(today, -days) : oldest);
+  const n = Math.max(5, Math.min(104, Math.round((Date.parse(thisWeek) - Date.parse(start)) / (7 * 86400000)) + 1));
   const weeks = [];
   for (let i = n - 1; i >= 0; i--) {
     const from = store.shiftDay(thisWeek, -7 * i);
@@ -263,33 +257,10 @@ function cardioCard(ctx) {
     digits: cardioMetric === 'distanceKm' ? 1 : 0,
     current: 'ta teden',
     per: 'na teden',
+    // Tedni pred prvim vnosom ne znižajo povprečja.
+    avgFrom: Math.max(0, weeks.findIndex((w) => store.shiftDay(w.from, 6) >= oldest)),
     empty: 'Še ni vnosov cardia v tem obdobju.',
   }));
   return card;
 }
 
-// ---------------------------------------------------------------------------
-// Vaje in rekordi
-// ---------------------------------------------------------------------------
-
-function renderExercises(root, ctx) {
-  root.append(backHeader('Vaje in rekordi', '#/napredek'));
-  const body = h('div', { class: 'content' });
-  const list = store.listExercises();
-  if (!list.length) {
-    body.append(h('p', { class: 'muted-note' }, 'Vaje se dodajo med treningom.'));
-  } else {
-    // Dotik vaje odpre njeno statistiko; preimenovanje in brisanje sta v njenem meniju ⋯.
-    body.append(h('div', { class: 'list' }, list.map((ex) => {
-      const pr = store.personalRecord(ex.id);
-      const last = store.lastDateFor(ex.id);
-      return h('a', { class: 'list-row', href: `#/napredek/vaja/${ex.id}` },
-        h('span', { class: 'list-row__main' },
-          h('span', { class: 'list-row__title' }, ex.name),
-          h('span', { class: 'list-row__sub' }, last ? `zadnjič ${fmtRelative(last)}` : 'še ni v zgodovini')),
-        pr ? h('span', { class: 'pr-chip tabular' }, prText(pr, '')) : null,
-        iconEl('chevron', 18));
-    })));
-  }
-  root.append(body);
-}

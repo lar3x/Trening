@@ -2,8 +2,10 @@
 import * as store from './store.js';
 import { OFF_SOURCE } from './off.js';
 import { ACCENTS, currentAccent, setAccent } from './theme.js';
-import { h, openSheet, iconEl, confirmSheet, toast, fmtDate, fmtRelative, parseNum } from './ui.js';
+import { h, openSheet, iconEl, confirmSheet, toast, fmtDate, fmtRelative, parseNum, plural } from './ui.js';
 import { icon } from './icons.js';
+import { providerOf } from './meal-ai.js';
+import { DRIVE_SCRIPT, isDriveUrl, uploadBackup } from './drive.js';
 
 export function openSettings() {
   let changed = false;
@@ -68,11 +70,19 @@ export function openSettings() {
           h('span', { class: 'action__hint' }, kcal ? `${kcal} kcal` : ''), iconEl('chevron', 18));
       };
       paintGoals();
-      wrap.append(h('section', null, h('h3', { class: 'settings-title' }, 'Prehrana'), h('div', { class: 'action-list' }, goalsBtn)));
+      const aiBtn = h('button', { class: 'action', type: 'button', onclick: () => openAiKey(() => paintAi()) });
+      const paintAi = () => aiBtn.replaceChildren(iconEl('camera', 20), h('span', { class: 'action__label' }, 'Ocena s slike'),
+        h('span', { class: 'action__hint' }, store.getAiKey() ? 'vklopljena' : ''), iconEl('chevron', 18));
+      paintAi();
+      wrap.append(h('section', null, h('h3', { class: 'settings-title' }, 'Prehrana'), h('div', { class: 'action-list' }, goalsBtn, aiBtn)));
 
       // --- kopija ---
       const fileInput = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
       fileInput.addEventListener('change', () => importFile(fileInput));
+      const driveBtn = h('button', { class: 'action', type: 'button', onclick: () => openDrive(() => paintDrive()) });
+      const paintDrive = () => driveBtn.replaceChildren(iconEl('repeat', 20), h('span', { class: 'action__label' }, 'Samodejno na Drive'),
+        h('span', { class: 'action__hint' }, store.getDriveUrl() ? 'vklopljeno' : ''), iconEl('chevron', 18));
+      paintDrive();
       wrap.append(h('section', null,
         h('h3', { class: 'settings-title' }, 'Varnostna kopija'),
         h('div', { class: 'action-list' },
@@ -80,7 +90,8 @@ export function openSettings() {
             iconEl('download', 20), h('span', { class: 'action__label' }, 'Izvozi kopijo'),
             h('span', { class: 'action__hint' }, store.lastBackupDay() ? `zadnja ${fmtDate(store.lastBackupDay())}` : '')),
           h('button', { class: 'action', type: 'button', onclick: () => fileInput.click() },
-            iconEl('upload', 20), h('span', { class: 'action__label' }, 'Uvozi kopijo'))),
+            iconEl('upload', 20), h('span', { class: 'action__label' }, 'Uvozi kopijo')),
+          driveBtn),
         fileInput));
 
       // Vir podatkov o živilih zahtevata licenci (CC BY 4.0, ODbL), zato ostane.
@@ -90,14 +101,19 @@ export function openSettings() {
   });
 }
 
-/** Izvozi kopijo (deljenje na telefonu, prenos drugje). Vrne true, če je uspelo. */
+/** Izvozi kopijo. Vrne true, če je uspelo. */
 export async function exportBackup() {
-  const name = `trening-kopija-${store.todayIso()}.json`;
-  const text = store.exportJson();
+  if (!(await saveFile(store.backupName(), store.exportJson()))) return false;
+  store.markBackupDone();
+  return true;
+}
+
+/** Shrani datoteko JSON: deljenje na telefonu, prenos drugje. Vrne false, če je preklicano. */
+export async function saveFile(name, text) {
   const file = new File([text], name, { type: 'application/json' });
   // Na telefonu je deljenje (Datoteke, Drive, e-pošta) prijaznejše od prenosa.
   if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
-    try { await navigator.share({ files: [file], title: name }); store.markBackupDone(); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
   }
   const url = URL.createObjectURL(file);
   const a = h('a', { href: url, download: name });
@@ -105,8 +121,7 @@ export async function exportBackup() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  store.markBackupDone();
-  toast('Kopija prenesena');
+  toast('Datoteka prenesena');
   return true;
 }
 
@@ -118,19 +133,21 @@ async function importFile(input) {
   try {
     result = store.readBackup(await f.text());
   } catch (e) {
-    toast(e.message === 'not-json' ? 'To ni datoteka JSON' : 'Ta datoteka ni kopija treningov');
+    toast(e.message === 'not-json' ? 'To ni datoteka JSON' : e.message === 'newer' ? 'Kopija je iz novejše različice. Najprej posodobi aplikacijo.' : 'Ta datoteka ni kopija treningov');
     return;
   }
   const cur = store.summary();
   const c = result.counts;
+  const trainings = (n) => `${n} ${plural(n, ['trening', 'treninga', 'treningi', 'treningov'])}`;
+  const weighIns = (n) => plural(n, ['tehtanje', 'tehtanji', 'tehtanja', 'tehtanj']);
   const ok = await confirmSheet({
     title: result.legacy ? 'Uvozim kopijo stare aplikacije?' : 'Uvozim kopijo?',
-    message: `Kopija: ${c.workouts} treningov, ${c.exercises} vaj, ${c.cardio} cardio, ${c.bodyweight} tehtanj.\nNa telefonu zdaj: ${cur.workouts} treningov, ${cur.cardio} cardio.\nTrenutni podatki bodo zamenjani.${result.legacy ? ' Prehrana iz stare aplikacije se ne prikazuje, ostane pa shranjena.' : ''}`,
+    message: `Kopija: ${trainings(c.workouts)}, ${c.exercises} ${plural(c.exercises, ['vaja', 'vaji', 'vaje', 'vaj'])}, ${c.cardio} cardio, ${c.bodyweight} ${weighIns(c.bodyweight)}, ${c.food} vnosov hrane, ${c.steps} dni korakov.\nNa telefonu zdaj: ${trainings(cur.workouts)}, ${cur.cardio} cardio, ${cur.bodyweight} ${weighIns(cur.bodyweight)}, ${cur.food} vnosov hrane, ${cur.steps} dni korakov${store.getDraft() ? ', trening v teku' : ''}.\nVse to bo zamenjano.${result.legacy ? ' Prehrana iz stare aplikacije se ne prikazuje, ostane pa shranjena.' : ''}`,
     confirmLabel: 'Uvozi in zamenjaj',
     danger: true,
   });
   if (!ok) return;
-  store.applyBackup(result.data);
+  if (!store.applyBackup(result.data)) return; // opozorilo pokaže onSaveError
   location.reload();
 }
 
@@ -207,6 +224,82 @@ function openGoals(onChange) {
   });
 }
 
+/** Okno s ključem za oceno obroka s slike. Ključ ostane na tem telefonu in ne gre v kopijo. */
+export function openAiKey(onChange) {
+  openSheet({
+    title: 'Ocena s slike',
+    body: (close) => {
+      const has = !!store.getAiKey();
+      const input = h('input', {
+        class: 'field', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+        placeholder: has ? 'Ključ je shranjen' : 'Prilepi ključ', 'aria-label': 'Ključ API', enterkeyhint: 'done',
+      });
+      const save = () => {
+        const key = input.value.trim();
+        if (!providerOf(key)) { toast('To ni ključ Claude ali Gemini'); input.focus(); return; }
+        if (!store.setAiKey(key)) { toast('Ključa ni bilo mogoče shraniti'); return; }
+        close(); toast(`Ključ ${providerOf(key) === 'claude' ? 'Claude' : 'Gemini'} shranjen`); onChange && onChange();
+      };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+      return h('div', { class: 'stack' },
+        h('p', { class: 'sheet__text' }, 'Prilepi svoj ključ Claude (platform.claude.com) ali Gemini (aistudio.google.com). Ocene se zaračunajo na tem računu.\nKljuč ostane samo na tem telefonu in ni v varnostni kopiji. Slika gre podjetju Anthropic ali Google.'),
+        input,
+        h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: save }, 'Shrani'),
+        has ? h('button', {
+          class: 'btn btn--danger-ghost btn--block', type: 'button',
+          onclick: () => { store.setAiKey(''); close(); toast('Ključ odstranjen'); onChange && onChange(); },
+        }, iconEl('trash', 18), 'Odstrani ključ') : null);
+    },
+  });
+}
+
+/** Samodejna kopija na Drive: navodila, skripta in njen naslov. Naslov ostane na tem telefonu. */
+function openDrive(onChange) {
+  openSheet({
+    title: 'Samodejno na Drive',
+    tall: true,
+    body: (close) => {
+      const has = !!store.getDriveUrl();
+      const input = h('input', {
+        class: 'field', type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+        placeholder: has ? 'Naslov je shranjen' : 'https://script.google.com/macros/s/…/exec', 'aria-label': 'Naslov skripte', enterkeyhint: 'done',
+      });
+      const save = h('button', { class: 'btn btn--primary btn--block', type: 'button' }, has ? 'Shrani kopijo zdaj' : 'Vklopi');
+      input.addEventListener('input', () => { save.textContent = has && !input.value.trim() ? 'Shrani kopijo zdaj' : 'Vklopi'; });
+      save.addEventListener('click', async () => {
+        const url = input.value.trim() || store.getDriveUrl();
+        if (!isDriveUrl(url)) { toast('Naslov se konča z /exec'); input.focus(); return; }
+        save.disabled = true;
+        const had = store.getDriveUrl();
+        const ok = await uploadBackup(url);
+        save.disabled = false;
+        if (had && !store.getDriveUrl()) return; // medtem izklopljeno
+        // Naslov se shrani šele, ko prva kopija res pride na Drive.
+        if (!ok) { toast('Ni uspelo. Preveri naslov in dostop "Anyone".'); return; }
+        store.setDriveUrl(url);
+        close(); toast('Kopija je shranjena na Drive'); onChange();
+      });
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(DRIVE_SCRIPT); toast('Skripta kopirana'); } catch { toast('Kopiranje ni uspelo'); }
+      };
+      return h('div', { class: 'stack' },
+        h('p', { class: 'sheet__text' }, 'Vsak ponedeljek, ko odpreš aplikacijo, se kopija sama shrani v mapo "Trening kopije" na tvojem Drivu. Če je v ponedeljek ne odpreš, se shrani ob naslednjem odprtju. Pripraviš enkrat, najlažje na računalniku:'),
+        h('ol', { class: 'bullets' },
+          h('li', null, 'Kopiraj skripto spodaj in na script.google.com ustvari nov projekt (New project).'),
+          h('li', null, 'Izbriši, kar je tam, prilepi skripto in shrani.'),
+          h('li', null, 'Deploy → New deployment → Web app. Execute as: Me. Who has access: Anyone.'),
+          h('li', null, 'Dovoli dostop do Drive in kopiraj Web app URL sem.')),
+        h('button', { class: 'btn btn--ghost btn--block', type: 'button', onclick: copy }, 'Kopiraj skripto'),
+        input, save,
+        has ? h('button', {
+          class: 'btn btn--danger-ghost btn--block', type: 'button',
+          onclick: () => { store.setDriveUrl(''); close(); toast('Samodejna kopija izklopljena'); onChange(); },
+        }, iconEl('trash', 18), 'Izklopi') : null,
+        h('p', { class: 'fineprint' }, 'Naslova ne deli: kdor ga ima, lahko v to mapo shranjuje datoteke, brati pa jih ne more. Ročni izvoz ostane.'));
+    },
+  });
+}
+
 /** Okno z barvami; dotik barve jo takoj uporabi. */
 function openColors(onChange) {
   openSheet({
@@ -231,4 +324,3 @@ function openColors(onChange) {
   });
 }
 
-export { fmtDate };

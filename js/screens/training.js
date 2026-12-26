@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import {
   h, pageHeader, greeting, iconButton, iconEl, openSheet, actionSheet, confirmSheet, promptSheet, toast, undoToast,
-  fmt, parseNum, fmtDay, fmtDateLong, fmtRelative, fmtClock, fmtDuration, plural, monthShort,
+  fmt, parseNum, fmtDay, fmtDateLong, fmtRelative, fmtClock, fmtDuration, plural, monthShort, WEEK_LETTERS,
 } from '../ui.js';
 import { icon } from '../icons.js';
 import { openSettings } from '../settings.js';
@@ -66,7 +66,7 @@ function renderHome(root, ctx) {
     });
     if (name == null) return;
     // Skrit trening z istim imenom: pokaži ga ali začni na novo (nove vaje ga ob shranjevanju nadomestijo).
-    const hidden = name && store.templateByName(name);
+    const hidden = store.templateByName(name || 'Trening');
     if (hidden && hidden.hidden) {
       const choice = await new Promise((resolve) => {
         actionSheet(`"${hidden.name}" je skrit`, [
@@ -110,7 +110,6 @@ function renderHome(root, ctx) {
   root.append(body);
 }
 
-const WEEK_LETTERS = ['P', 'T', 'S', 'Č', 'P', 'S', 'N'];
 
 /** Kartica tedna v eni vrstici: treningi ta teden, niz tednov, dnevi s treningom. Dotik odpre Napredek. */
 function weekCard() {
@@ -131,13 +130,20 @@ function weekCard() {
     })));
 }
 
+/** Zaslon se zamenja pod prstom: drugi dotik dvojnega dotika ne sme zadeti gumba na novem. */
+function ignoreTaps() {
+  const el = document.getElementById('screen');
+  el.style.pointerEvents = 'none';
+  setTimeout(() => { el.style.pointerEvents = ''; }, 350);
+}
+
 /** Vrstica predloge: ime, kdaj zadnjič, prve vaje. Dotik začne trening. */
 function templateRow(ctx, t, first) {
   const names = t.exerciseIds.map((id) => store.getExercise(id)).filter(Boolean).map((e) => e.name);
   const preview = names.length
     ? names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')
     : 'še brez vaj';
-  const start = () => { store.startWorkout(t.name, t.id); ctx.rerender(); };
+  const start = () => { store.startWorkout(t.name, t.id); ctx.rerender(); ignoreTaps(); };
   return h('div', { class: 'tpl-row' },
     h('button', { class: 'tpl-row__main', type: 'button', onclick: start, 'aria-label': `Začni trening ${t.name}` },
       h('span', { class: 'tpl-row__top' },
@@ -273,7 +279,7 @@ function renderWorkout(root, ctx, draft) {
       onPick: (ex) => {
         const sets = store.emptySetsLike(store.lastSetsFor(ex.id, store.lastContext(draft)));
         store.updateDraft((d) => d.exercises.push({ exerciseId: ex.id, note: '', sets }));
-        ctx.rerender({ scrollTo: `.ex-card[data-idx="${draft.exercises.length}"]` });
+        ctx.rerender({ scrollTo: `.ex-card[data-idx="${draft.exercises.length - 1}"]` });
       },
     }),
   }, iconEl('plus', 20), 'Dodaj vajo'));
@@ -281,17 +287,16 @@ function renderWorkout(root, ctx, draft) {
   root.append(body);
 
   // --- spodnja dejanja ---
-  const hasData = () => store.getDraft().exercises.some((e) => e.sets.some((s) =>
+  const hasData = () => store.getDraft().exercises.some((e) => (e.note || '').trim() || e.sets.some((s) =>
     s.kind === 'empty' || s.weightKg != null || s.reps != null || s.seconds != null || s.band));
   const finish = async () => {
     if (editing) {
       if (!hasData()) {
-        toast('Trening brez serij ne more ostati. Izbrišeš ga v arhivu.');
+        toast('Trening brez serij in zapiskov ne more ostati. Izbrišeš ga v arhivu.');
         return;
       }
       const id = draft.editingId;
-      store.saveWorkout();
-      toast('Spremembe shranjene');
+      toast(store.saveWorkout() ? 'Spremembe shranjene' : 'Tega treninga ni več');
       location.hash = `#/trening/arhiv/${id}`;
       return;
     }
@@ -302,6 +307,7 @@ function renderWorkout(root, ctx, draft) {
     const w = store.saveWorkout();
     toast(w ? 'Trening shranjen' : 'Predloga shranjena');
     ctx.rerender();
+    ignoreTaps();
   };
   const discard = async () => {
     if (editing) {
@@ -345,7 +351,6 @@ function exerciseCard(ctx, entry, idx, total, lastCtx) {
   const name = ex ? ex.name : 'Neznana vaja';
   const lastEntry = store.lastEntryFor(entry.exerciseId, lastCtx);
   const last = lastEntry ? lastEntry.sets : [];
-  const lastDate = lastEntry ? lastEntry.date : null;
 
   const menu = () => actionSheet(name, [
     ex && { label: 'Statistika vaje', icon: 'chart', hint: 'trening ostane odprt',
@@ -359,7 +364,7 @@ function exerciseCard(ctx, entry, idx, total, lastCtx) {
       } },
     { label: ex && ex.usesBodyweight ? 'Vaja z lastno težo: DA' : 'Vaja z lastno težo: NE', icon: 'scale',
       hint: 'graf moči prišteje telesno težo',
-      onSelect: () => { store.updateExercise(ex.id, { usesBodyweight: !ex.usesBodyweight }); toast(!ex.usesBodyweight ? 'Označeno: lastna teža' : 'Ni več vaja z lastno težo'); ctx.rerender(); } },
+      onSelect: () => { const on = !ex.usesBodyweight; store.updateExercise(ex.id, { usesBodyweight: on }); toast(on ? 'Označeno: lastna teža' : 'Ni več vaja z lastno težo'); ctx.rerender(); } },
     ex && { label: 'Preimenuj vajo', icon: 'note', hint: 'ali združi z drugo', onSelect: async () => {
       await renameExercise(ex);
       ctx.rerender();
@@ -367,9 +372,9 @@ function exerciseCard(ctx, entry, idx, total, lastCtx) {
     idx > 0 && { label: 'Premakni gor', icon: 'up', onSelect: () => { move(idx, -1); ctx.rerender(); } },
     idx < total - 1 && { label: 'Premakni dol', icon: 'down', onSelect: () => { move(idx, 1); ctx.rerender(); } },
     { label: 'Odstrani iz treninga', icon: 'trash', danger: true, onSelect: () => {
-      const snap = store.snapshot();
-      store.updateDraft((d) => d.exercises.splice(idx, 1)); ctx.rerender();
-      undoToast(`${name} odstranjena`, () => { store.restore(snap); ctx.rerender(); });
+      let removed; // vrne se samo ta vaja, da ostane, kar je medtem vpisano
+      store.updateDraft((d) => { [removed] = d.exercises.splice(idx, 1); }); ctx.rerender();
+      undoToast(`${name} odstranjena`, () => { store.updateDraft((d) => { d.exercises.splice(idx, 0, removed); }); ctx.rerender(); });
     } },
   ]);
 
@@ -394,17 +399,17 @@ function exerciseCard(ctx, entry, idx, total, lastCtx) {
   // Serije od zadnjič stojijo desno v vsaki vrstici; tu ostane samo zapisek od zadnjič.
   if (lastEntry && lastEntry.note) {
     card.append(h('p', { class: 'ex-card__last ex-card__last-note' },
-      h('span', null, `Zadnjič ${fmtDay(lastDate)}: `), `„${lastEntry.note}“`));
+      h('span', null, `Zadnjič ${fmtDay(lastEntry.noteDate)}: `), `„${lastEntry.note}“`));
   }
 
   const labels = setLabels(entry.sets);
   const rows = h('div', { class: 'sets' });
-  entry.sets.forEach((s, i) => rows.append(setRow(ctx, entry, idx, i, s, labels[i], last[i])));
+  entry.sets.forEach((s, i) => rows.append(setRow(ctx, idx, i, s, labels[i], last[i])));
   card.append(rows);
 
   const addSet = (kind) => {
     store.updateDraft((d) => d.exercises[idx].sets.push(store.newSet(kind)));
-    ctx.rerender({ focus: `[data-ex="${idx}"][data-set="${entry.sets.length}"] input` });
+    ctx.rerender();
   };
   const lastKind = entry.sets.length ? entry.sets[entry.sets.length - 1].kind : 'normal';
   const defaultKind = store.SET_KINDS.includes(lastKind) && lastKind !== 'empty' ? lastKind : 'normal';
@@ -532,14 +537,14 @@ function move(idx, dir) {
  *   Set N · [kg] kg × [pon] │ [kg] × [pon]  ← zadnjič; dotik številke jo prepiše v današnjo serijo.
  * Kljukice ni: serija šteje, ko so v njej številke.
  */
-function setRow(ctx, entry, exIdx, setIdx, s, label, prev) {
+function setRow(ctx, exIdx, setIdx, s, label, prev) {
   const update = (patch) => store.updateDraft((d) => Object.assign(d.exercises[exIdx].sets[setIdx], patch));
   const copy = (patch) => {
     update(patch);
     if (navigator.vibrate) navigator.vibrate(8);
     ctx.rerender();
   };
-  const row = h('div', { class: 'set-row', dataset: { ex: exIdx, set: setIdx } });
+  const row = h('div', { class: 'set-row' });
 
   const named = !!KIND_LABEL[s.kind];
   row.append(h('button', {
@@ -547,9 +552,9 @@ function setRow(ctx, entry, exIdx, setIdx, s, label, prev) {
     'aria-label': `Serija ${label}, možnosti`,
     onclick: () => actionSheet(`Serija ${label}`, [
       { label: 'Odstrani serijo', icon: 'trash', danger: true, onSelect: () => {
-        const snap = store.snapshot();
-        store.updateDraft((d) => d.exercises[exIdx].sets.splice(setIdx, 1)); ctx.rerender();
-        undoToast('Serija odstranjena', () => { store.restore(snap); ctx.rerender(); });
+        let owner, removed; // vaja se lahko medtem premakne
+        store.updateDraft((d) => { owner = d.exercises[exIdx]; [removed] = owner.sets.splice(setIdx, 1); }); ctx.rerender();
+        undoToast('Serija odstranjena', () => { store.updateDraft((d) => { if (d.exercises.includes(owner)) owner.sets.splice(setIdx, 0, removed); }); ctx.rerender(); });
       } },
     ]),
   }, named ? label : `Set ${label}`));
@@ -692,6 +697,7 @@ export function pickExercise({ title, exclude = [], allowNew = true, onPick }) {
             h('span', { class: 'picker-row__name' }, ex.name),
             h('span', { class: 'picker-row__sub' }, ld ? fmtRelative(ld) : 'še ne')));
         }
+        if (exact && used.includes(exact.id)) list.append(h('p', { class: 'picker-hint' }, 'Ta vaja je že dodana.'));
         if (!q && !found.length) {
           list.append(h('p', { class: 'picker-hint' }, 'Seznam vaj nastane iz tvojih vnosov. Vpiši ime prve vaje, npr. "BB bench press".'));
         }
@@ -700,7 +706,9 @@ export function pickExercise({ title, exclude = [], allowNew = true, onPick }) {
       input.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         const q = input.value.trim();
-        if (q) add(store.findExerciseByName(q) || (allowNew ? store.createExercise(q) : null));
+        // Novo vajo ustvari samo, če ni nobenega zadetka: "bench" sicer naredi dvojnika.
+        const hit = q && (store.findExerciseByName(q) || (allowNew && !store.searchExercises(q, used).length ? store.createExercise(q) : null));
+        if (hit) add(hit); else input.blur();
       });
       renderList();
       setTimeout(() => input.focus(), 320);

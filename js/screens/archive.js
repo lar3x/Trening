@@ -9,11 +9,6 @@ import { describeSet, setLabels } from './training.js';
 
 let archiveQuery = '';
 
-/** Glava podzaslona: zgoraj okrogel gumb nazaj, pod njim velik naslov. */
-export function backHeader(title, href, opts = {}) {
-  return subHeader({ back: href, title, ...opts });
-}
-
 /** Ponovi trening: iste vaje, enako število serij. Gre na zaslon treninga. */
 export function repeatFromArchive(w) {
   if (store.getDraft()) {
@@ -49,7 +44,7 @@ export function repeatButton(w) {
 }
 
 export function renderArchive(root) {
-  root.append(backHeader('Arhiv treningov', '#/trening'));
+  root.append(subHeader({ back: '#/trening', title: 'Arhiv treningov' }));
   const body = h('div', { class: 'content' });
   const search = h('input', { class: 'field', type: 'search', placeholder: 'Išči po imenu ali datumu (npr. push, 3.11.)', value: archiveQuery, autocomplete: 'off' });
   const list = h('div');
@@ -87,10 +82,10 @@ export function renderArchive(root) {
 
 export function renderWorkoutDetail(root, id) {
   const w = store.listWorkouts().find((x) => x.id === id);
-  root.append(backHeader(w ? w.name : 'Trening', '#/trening/arhiv', w ? {
-    eyebrow: `${fmtDateLong(w.date)} ${new Date(w.date).getFullYear()}`,
-    sub: workoutSub(w),
-  } : {}));
+  root.append(subHeader({
+    back: '#/trening/arhiv', title: w ? w.name : 'Trening',
+    eyebrow: w && `${fmtDateLong(w.date)} ${new Date(w.date).getFullYear()}`, sub: w && workoutSub(w),
+  }));
   const body = h('div', { class: 'content' });
   if (!w) {
     body.append(h('p', { class: 'muted-note' }, 'Tega treninga ni več.'));
@@ -100,7 +95,7 @@ export function renderWorkoutDetail(root, id) {
 
   body.append(h('div', { class: 'detail-actions' },
     h('button', { class: 'btn btn--primary', type: 'button', onclick: () => repeatFromArchive(w) }, iconEl('repeat', 20), 'Ponovi'),
-    h('button', { class: 'btn btn--secondary', type: 'button', onclick: () => editFromArchive(w) }, iconEl('note', 18), 'Uredi')));
+    h('button', { class: 'btn', type: 'button', onclick: () => editFromArchive(w) }, iconEl('note', 18), 'Uredi')));
 
   for (const e of w.exercises) {
     const ex = store.getExercise(e.exerciseId);

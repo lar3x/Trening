@@ -80,11 +80,6 @@ export function subHeader({ back, title, eyebrow = null, sub = null, right = [] 
       sub ? h('p', { class: 'topbar__sub' }, sub) : null));
 }
 
-/** Glava glavnega zaslona (ikona ostane v podpisu zaradi starih klicev; vidna ni več). */
-export function header(iconName, title, ...right) {
-  return pageHeader({ title, right });
-}
-
 // ---------- spodnje okno ----------
 
 const DRAWER = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -96,9 +91,9 @@ export function closeAllSheets() { for (const c of [...openClosers]) c(); }
 
 /**
  * Odpre okno, ki zraste od spodaj. body je element ali funkcija (close) => element.
- * Vrne { close, panel }.
+ * sticky: menjava zaslona ga ne zapre (opozorila o podatkih). Vrne { close, panel }.
  */
-export function openSheet({ title, body, onClose, tall = false }) {
+export function openSheet({ title, body, onClose, tall = false, sticky = false }) {
   // Tipkovnica na iOS ostane odprta za polje, ki ga ni več; zato blur.
   document.activeElement && document.activeElement.blur && document.activeElement.blur();
 
@@ -117,6 +112,8 @@ export function openSheet({ title, body, onClose, tall = false }) {
   function close(result) {
     if (closed) return;
     closed = true;
+    // Polje, ki shranjuje ob 'change', naj shrani, preden izgine.
+    if (panel.contains(document.activeElement)) document.activeElement.blur();
     openCount--;
     openClosers.delete(close);
     document.removeEventListener('keydown', onKey);
@@ -126,7 +123,7 @@ export function openSheet({ title, body, onClose, tall = false }) {
     setTimeout(() => { backdrop.remove(); panel.remove(); if (!openCount) document.body.classList.remove('has-sheet'); }, 210);
     onClose && onClose(result);
   }
-  function onKey(e) { if (e.key === 'Escape') close(); }
+  function onKey(e) { if (e.key === 'Escape' && panel === [...document.querySelectorAll('.sheet')].pop()) close(); }
 
   content.append(typeof body === 'function' ? body(close) : body);
   backdrop.addEventListener('click', () => close());
@@ -137,7 +134,7 @@ export function openSheet({ title, body, onClose, tall = false }) {
   backdrop.style.zIndex = z;
   panel.style.zIndex = z + 1;
   openCount++;
-  openClosers.add(close);
+  if (!sticky) openClosers.add(close);
   document.body.classList.add('has-sheet');
   document.body.append(backdrop, panel);
   requestAnimationFrame(() => {
@@ -180,8 +177,7 @@ function enableDragToDismiss(panel, handles, close) {
   }
 }
 
-/** Seznam dejanj v oknu. actions: [{ label, icon, danger, onSelect, hint }] */
-/** Okno z dejanji. onCancel se pokliče, če ga zapreš brez izbire. */
+/** Okno z dejanji ([{ label, icon, danger, onSelect, hint }]). onCancel se pokliče, če ga zapreš brez izbire. */
 export function actionSheet(title, actions, onCancel = null) {
   let chosen = false;
   openSheet({
@@ -218,27 +214,23 @@ export function confirmSheet({ title, message, confirmLabel = 'Potrdi', danger =
   });
 }
 
-/** Vnos besedila s predlogi. Vrne Promise<string|null>. */
-export function promptSheet({ title, value = '', placeholder = '', confirmLabel = 'Potrdi', suggestions = [], multiline = false }) {
+/** Vnos besedila. Vrne Promise<string|null>. Večvrstični zapisek se shrani tudi, če okno samo zapreš. */
+export function promptSheet({ title, value = '', placeholder = '', confirmLabel = 'Potrdi', multiline = false }) {
   return new Promise((resolve) => {
     let answered = false;
+    let input;
     openSheet({
       title,
-      onClose: () => { if (!answered) resolve(null); },
+      onClose: () => { if (!answered) resolve(multiline ? input.value.trim() : null); },
       body: (close) => {
-        const input = multiline
+        input = multiline
           ? h('textarea', { class: 'field', rows: 4, placeholder })
           : h('input', { class: 'field', type: 'text', placeholder, autocomplete: 'off', enterkeyhint: 'done' });
         input.value = value;
         const submit = () => { answered = true; resolve(input.value.trim()); close(); };
         if (!multiline) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-        const chips = suggestions.length
-          ? h('div', { class: 'chips' }, suggestions.map((s) => h('button', {
-              class: 'chip', type: 'button', onclick: () => { input.value = s; submit(); },
-            }, s)))
-          : null;
         setTimeout(() => input.focus(), 300);
-        return h('div', { class: 'stack' }, input, chips,
+        return h('div', { class: 'stack' }, input,
           h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: submit }, confirmLabel));
       },
     });
@@ -248,7 +240,7 @@ export function promptSheet({ title, value = '', placeholder = '', confirmLabel 
 // ---------- obvestilo ----------
 
 let toastEl = null, toastTimer = null;
-/** Kratko obvestilo. action: { label, run } doda gumb in obvestilo ostane dlje. */
+/** Kratko obvestilo. action: { label, run } doda gumb. */
 export function toast(message, action = null) {
   if (!toastEl) {
     toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
@@ -293,13 +285,14 @@ export function parseNum(s) {
   return Number.isFinite(n) ? n : null;
 }
 
+export const WEEK_LETTERS = ['P', 'T', 'S', 'Č', 'P', 'S', 'N'];
 const WEEKDAYS = ['nedelja', 'ponedeljek', 'torek', 'sreda', 'četrtek', 'petek', 'sobota'];
 const MONTHS = ['januar', 'februar', 'marec', 'april', 'maj', 'junij', 'julij', 'avgust', 'september', 'oktober', 'november', 'december'];
 const MONTHS_SHORT = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'avg', 'sep', 'okt', 'nov', 'dec'];
 
 function toDate(d) { return d instanceof Date ? d : new Date(d.length === 10 ? d + 'T12:00:00' : d); }
 
-const MONTHS_GEN = ['januarja', 'februarja', 'marca', 'aprila', 'maja', 'junija', 'julija', 'avgusta', 'septembra', 'oktobra', 'novembra', 'decembra'];
+export const MONTHS_GEN = ['januarja', 'februarja', 'marca', 'aprila', 'maja', 'junija', 'julija', 'avgusta', 'septembra', 'oktobra', 'novembra', 'decembra'];
 /** '2. oktobra' */
 export function fmtDayMonth(d) { const x = toDate(d); return `${x.getDate()}. ${MONTHS_GEN[x.getMonth()]}`; }
 /** '2. okt' */
@@ -336,6 +329,12 @@ export function fmtClock(sec) {
   return hh ? `${hh}:${p(mm)}:${p(ss)}` : `${mm}:${p(ss)}`;
 }
 
+/** 10380 s → ['2:53', 'h']; 2700 s → ['45', 'min']. */
+export function fmtHours(sec) {
+  const m = Math.round((sec || 0) / 60);
+  return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'h'];
+}
+
 /** 3725 → '1 h 2 min'; 2700 → '45 min' */
 export function fmtDuration(sec) {
   if (sec == null) return '—';
@@ -348,8 +347,8 @@ export function fmtDuration(sec) {
 /** Tempo v min/km. */
 export function fmtPace(sec, km) {
   if (!sec || !km) return null;
-  const p = sec / km;
-  return `${Math.floor(p / 60)}:${String(Math.round(p % 60)).padStart(2, '0')} /km`;
+  const p = Math.round(sec / km);
+  return `${Math.floor(p / 60)}:${String(p % 60).padStart(2, '0')} /km`;
 }
 
 /** Sklanjanje: plural(3, ['vaja','vaji','vaje','vaj']) */

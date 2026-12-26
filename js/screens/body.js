@@ -1,11 +1,12 @@
 // Zaslon TELO: telesna teža in meritve (obseg pasu, roke …), en vnos na dan, graf.
 import * as store from '../store.js';
 import {
-  h, header, iconButton, iconEl, actionSheet, confirmSheet, promptSheet, openSheet, toast, undoToast,
+  h, pageHeader, iconButton, iconEl, actionSheet, confirmSheet, promptSheet, openSheet, toast, undoToast,
   fmt, parseNum, fmtDate, fmtDateLong, fmtRelative, fmtDayShort, fmtDayMonth,
 } from '../ui.js';
-import { lineChart, barChart, periodControl, filterPeriod, PERIODS } from '../chart.js';
+import { lineChart, barChart, periodControl, filterPeriod } from '../chart.js';
 import { openSettings } from '../settings.js';
+import { openWeeklyAverages } from '../averages.js';
 
 const WEIGHT = 'weight';
 const STEPS = 'steps';
@@ -28,7 +29,7 @@ export const screen = {
       ? store.listMeasurementEntries(m.id).map((e) => ({ id: e.id, date: e.date, value: e.value }))
       : store.listBodyweight().map((e) => ({ id: e.id, date: e.date, value: e.weightKg }));
 
-    root.append(header('scale', 'Telo', iconButton('gear', 'Nastavitve', openSettings)));
+    root.append(pageHeader({ title: 'Telo', right: [iconButton('gear', 'Nastavitve', openSettings)] }));
     const body = h('div', { class: 'content' });
 
     // --- izbira, kaj merimo ---
@@ -82,8 +83,11 @@ export const screen = {
     const shown = filterPeriod(entries, period);
     body.append(h('div', { class: 'card card--chart' },
       h('h2', { class: 'card-title chart__title' }, m ? m.name : 'Telesna teža'),
-      lineChart(shown, { unit, digits: 1, minSpan: unit === 'kg' ? 2 : 2, empty: entries.length ? 'V tem obdobju ni vnosov.' : 'Graf se pokaže po prvem vnosu.' }),
+      lineChart(shown, { unit, digits: 1, minSpan: 2, empty: entries.length ? 'V tem obdobju ni vnosov.' : 'Graf se pokaže po prvem vnosu.' }),
       periodControl(period, (p) => { period = p; ctx.rerender(); })));
+    if (!m && entries.length) {
+      body.append(h('button', { class: 'btn btn--soft btn--quiet btn--block', type: 'button', onclick: openWeeklyAverages }, iconEl('chart', 18), 'Tedenska povprečja'));
+    }
 
     // --- pretekli vnosi ---
     if (entries.length) {
@@ -96,7 +100,7 @@ export const screen = {
         list.innerHTML = '';
         recent.slice(0, n).forEach((e, i) => {
           const prev = recent[i + 1];
-          const d = prev ? e.value - prev.value : null;
+          const d = prev ? Math.round((e.value - prev.value) * 100) / 100 : null;
           list.append(h('button', {
             class: 'list-row list-row--compact', type: 'button',
             onclick: async () => {
@@ -109,7 +113,7 @@ export const screen = {
             },
           },
           h('span', { class: 'list-row__title tabular' }, `${fmt(e.value, 2)} ${unit}`),
-          d != null && d !== 0 ? h('span', { class: 'delta tabular' }, `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), 1)}`) : h('span'),
+          d != null && d !== 0 ? h('span', { class: 'delta tabular' }, `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), 2)}`) : h('span'),
           h('span', { class: 'list-row__sub' }, fmtRelative(e.date))));
         });
         if (recent.length > n) {
@@ -125,7 +129,7 @@ export const screen = {
 };
 
 // ---------------------------------------------------------------------------
-// Koraki: ena številka na dan, prilepljena iz bližnjice ali vpisana na roko
+// Koraki: ena številka na dan, vpisana na roko
 // ---------------------------------------------------------------------------
 
 // Vedno s piko pri tisočicah (8.432); toLocaleString bi štirimestna števila pustil brez.
@@ -135,13 +139,6 @@ function renderSteps(body, ctx) {
   const entries = store.listSteps();
   const today = store.todayIso();
   const kcalOf = (e) => store.stepsEnergy(e.steps, e.date);
-
-  const saveParsed = (p) => {
-    if (!store.setSteps(p.day, p.steps)) { toast('Ta številka ne gre'); return; }
-    const en = store.stepsEnergy(p.steps, p.day);
-    toast(`Vpisano: ${fmtSteps(p.steps)} korakov${en ? ` ≈ ${en.kcal} kcal` : ''}, ${p.day === today ? 'danes' : fmtWeekday(p.day)}`);
-    ctx.rerender();
-  };
 
   // vpis: številka iz aplikacije Zdravje, prepisana na roko
   const todays = entries.find((e) => e.date === today);
@@ -156,9 +153,13 @@ function renderSteps(body, ctx) {
     input.value = e ? String(e.steps) : '';
   });
   const save = () => {
-    const p = store.parseStepsText(input.value);
-    if (!p) { toast('Vpiši številko'); return; }
-    saveParsed({ day: date.value || today, steps: p.steps });
+    const steps = store.parseSteps(input.value);
+    if (steps == null) { toast('Vpiši številko'); return; }
+    const day = date.value || today;
+    if (!store.setSteps(day, steps)) { toast('Ta številka ne gre'); return; }
+    const en = store.stepsEnergy(steps, day);
+    toast(`Vpisano: ${fmtSteps(steps)} korakov${en ? ` ≈ ${en.kcal} kcal` : ''}, ${day === today ? 'danes' : fmtWeekday(day)}`);
+    ctx.rerender();
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
   body.append(h('div', { class: 'card card--pad entry-card' },
@@ -184,11 +185,11 @@ function renderSteps(body, ctx) {
       empty: entries.length ? 'V zadnjih 14 dneh ni vnosov.' : 'Graf se pokaže po prvem vnosu.',
     })));
 
-  // kalorije iz korakov (ocena; ne prišteje se k cardiu, da hoja s Strave ni dvakrat)
+  // kalorije iz korakov (ocena; ne prišteje se k cardiu, da hoja ne šteje dvakrat)
   const missing = store.stepsEnergyMissing();
   if (missing) {
     body.append(h('button', {
-      class: 'strava-row', type: 'button',
+      class: 'hint-row', type: 'button',
       onclick: () => { selected = WEIGHT; ctx.rerender(); },
     },
     h('span', { class: 'ring' }, iconEl('flame', 16)),
@@ -208,7 +209,7 @@ function renderSteps(body, ctx) {
           h('b', { class: 'tabular' }, lastEn ? `${lastEn.kcal} kcal` : '—'),
           h('span', null, `${last.date === today ? 'danes' : fmtRelative(last.date)}${lastEn && lastEn.km ? ` · ${fmt(lastEn.km, 1)} km` : ''}`)),
         h('div', { class: 'cal-stat' },
-          h('b', { class: 'tabular' }, `${fmt(avg, 0)} kcal`),
+          h('b', { class: 'tabular' }, week.length ? `${fmt(avg, 0)} kcal` : '—'),
           h('span', null, 'povprečje 7 dni')))));
   }
 
@@ -276,4 +277,3 @@ function measurementMenu(ctx, m) {
   ]);
 }
 
-export { PERIODS };
