@@ -8,9 +8,9 @@ const today = store.todayIso();
 
 test('izvoz in uvoz ohranita vse zbirke', () => {
   load({
-    settings: { accent: 'blue', kcalGoal: 1900 },
+    settings: { accent: 'blue', kcalGoal: 1900, bands: ['blue-xthin'] },
     exercises: [{ id: 'e1', name: 'Bench' }], templates: [{ id: 't1', name: 'Push', exerciseIds: ['e1'], hidden: true }],
-    workouts: [workout('2026-12-01', [{ exerciseId: 'e1', note: 'ok', sets: [normal(60, 5), { kind: 'band', band: 'green', reps: 12 }, { kind: 'time', seconds: 45 }] }])],
+    workouts: [{ ...workout('2026-12-01', [{ exerciseId: 'e1', note: 'ok', sets: [normal(60, 5), { kind: 'band', band: 'green', reps: 12 }, { kind: 'band', band: 'blue-xthin', reps: 8 }, { kind: 'time', seconds: 45 }] }]), note: 'malo spanja' }],
     bodyweightEntries: [{ id: 'b1', date: '2026-12-01', weightKg: 61.2 }], stepsEntries: [{ id: 's1', date: '2026-12-01', steps: 8432 }],
     measurements: [{ id: 'm1', name: 'Pas' }], measurementEntries: [{ id: 'me1', measurementId: 'm1', date: '2026-12-01', value: 70 }],
     cardioEntries: [{ id: 'c1', date: '2026-12-01', type: 'Tek', durationSec: 1800, distanceKm: 5 }], foods: [egg, toast],
@@ -153,6 +153,65 @@ test('ponovljen trening: preskočena vaja ostane v predlogi', () => {
   store.updateDraft((d) => { d.exercises[0].sets = [normal(62.5, 5)]; });
   store.saveWorkout();
   assert.deepEqual(plain(JSON.parse(store.exportJson()).templates[0].exerciseIds), ['e1', 'e2']);
+});
+
+test('zapisek treninga gre v podatke, naslednji trening je brez njega', () => {
+  load({ exercises: [{ id: 'e1', name: 'Bench' }] });
+  store.startWorkout('Push');
+  store.updateDraft((d) => { d.note = '  malo spanja '; d.exercises.push({ exerciseId: 'e1', note: '', sets: [normal(60, 5)] }); });
+  const w = store.saveWorkout();
+  assert.equal(JSON.parse(store.exportJson()).workouts[0].note, 'malo spanja');
+  assert.equal(store.startWorkout('Push').note, '');
+  store.discardDraft();
+  assert.equal(store.repeatWorkout(w.id).note, '');
+  store.discardDraft();
+  assert.equal(store.editWorkout(w.id).note, 'malo spanja');
+  store.updateDraft((d) => { d.note = 'dobro spanje'; });
+  assert.equal(store.saveWorkout().note, 'dobro spanje');
+});
+
+test('elastike: seznam po debelini, dvojnikov ni, izbris in stari zapisi ne spremenijo zgodovine', () => {
+  const sets = ['yellow', 'red-thick', 'bw', 'blue-medium', 'neznana', 'red-ogromna', 'red-thin-x'].map((band) => ({ kind: 'band', band, reps: 10 }));
+  load({ exercises: [{ id: 'e1', name: 'Poteg' }], workouts: [workout('2026-12-01', [{ exerciseId: 'e1', sets }])] });
+  const saved = () => store.listWorkouts()[0].exercises[0].sets.map((s) => s.band);
+  assert.deepEqual(saved(), ['yellow', 'red-thick', 'bw', 'blue-medium', null, null, null]);
+  assert.deepEqual(store.listBands(), ['yellow-thin', 'green-thin', 'teal-thin', 'red-thin', 'red-thick']);
+  assert.ok(store.addBand('black', 'xthin'));
+  assert.ok(!store.addBand('black', 'xthin'));
+  assert.ok(!store.addBand('zlata', 'thin'));
+  assert.equal(store.listBands()[0], 'black-xthin');
+  for (const b of store.listBands()) store.removeBand(b);
+  assert.deepEqual(store.listBands(), []);
+  assert.deepEqual(saved().slice(0, 4), ['yellow', 'red-thick', 'bw', 'blue-medium']);
+});
+
+test('obroki: vedno štirje osnovni, stari dodatni samo s hrano', () => {
+  const day = '2026-12-10';
+  const food = (id, meal) => ({ id, date: day, meal, foodId: '', name: 'x', qty: 1, unit: 'unit', per: { kcal: 100 } });
+  load({
+    meals: [{ id: 'm1', date: day, name: 'Obrok 1' }, { id: 'm2', date: day, name: 'kosilo' }, { id: 'm3', date: day, name: 'Prazen' }],
+    foodEntries: [food('a', 'm1'), food('b', 'm2')],
+  });
+  assert.deepEqual(store.mealsOn(day).map((m) => m.name), ['Zajtrk', 'kosilo', 'Večerja', 'Prigrizki', 'Obrok 1']);
+  assert.deepEqual(store.mealsOn(today).map((m) => m.id), ['breakfast', 'lunch', 'dinner', 'snack']);
+  // Premik v prazen osnovni obrok in nazaj preživi zapis in ponovno branje.
+  assert.ok(store.updateFoodEntry('a', { meal: 'dinner' }));
+  store.applyBackup(store.readBackup(store.exportJson()).data);
+  assert.deepEqual(store.mealsOn(day).map((m) => m.name), ['Zajtrk', 'kosilo', 'Večerja', 'Prigrizki']);
+  store.clearMeal(day, 'm2');
+  assert.deepEqual(store.foodEntriesOn(day).map((e) => e.id), ['a']);
+  assert.equal(store.mealsOn(day)[1].name, 'Kosilo');
+});
+
+test('izbris vaje jo odstrani povsod', () => {
+  load({
+    exercises: [{ id: 'e1', name: 'Bench' }, { id: 'e2', name: 'Dips' }], templates: [{ id: 't1', name: 'Push', exerciseIds: ['e1', 'e2'] }],
+    workouts: [workout('2026-12-01', [{ exerciseId: 'e1', sets: [normal(60, 5)] }, { exerciseId: 'e2', sets: [normal(null, 8)] }])],
+  });
+  assert.equal(store.exerciseUses('e1'), 1);
+  store.removeExercise('e1');
+  assert.ok(!store.exportJson().includes('"e1"'));
+  assert.equal(store.exerciseUses('e2'), 1);
 });
 
 test('iskanje živil: besede v poljubnem redu in brez končnic', () => {

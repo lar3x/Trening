@@ -2,12 +2,13 @@
 // in Statistika cardia (#/napredek/cardio). Arhiv treningov je pod TRENING.
 import * as store from '../store.js';
 import {
-  h, pageHeader, subHeader, iconButton, iconEl, openSheet,
+  h, pageHeader, subHeader, iconButton, iconEl, openSheet, actionSheet, onHold,
   fmt, fmtRelative, fmtDuration, plural, monthName, fmtDayShort, fmtDayMonth, fmtHours, WEEK_LETTERS,
 } from '../ui.js';
 import { barChart, periodControl, PERIODS } from '../chart.js';
 import { openSettings } from '../settings.js';
 import { renderExerciseStats } from './exercise-stats.js';
+import { deleteExercise } from './training.js';
 
 let period = '3m';
 let cardioMetric = 'durationSec';
@@ -35,7 +36,7 @@ function renderOverview(root, ctx) {
   const prs = recentRecords();
   if (prs) body.append(prs);
   body.append(
-    statButton('dumbbell', 'Statistika vaje', 'PR in ocena 1RM za vsako vajo', () => pickExercise()),
+    statButton('dumbbell', 'Statistika vaje', 'PR in ocena 1RM za vsako vajo', () => pickExercise(ctx)),
     statButton('pulse', 'Statistika cardia', 'km in čas po tednih in po vrstah', () => { location.hash = '#/napredek/cardio'; }));
 
   root.append(body);
@@ -70,7 +71,7 @@ function recentRecords() {
 }
 
 /** Okno z vajami (zadnja narejena prva); dotik odpre statistiko vaje. */
-function pickExercise() {
+function pickExercise(ctx) {
   const trained = store.trainedExercises()
     .map((e) => ({ ...e, last: store.lastDateFor(e.id) }))
     .sort((a, b) => ((a.last || '') < (b.last || '') ? 1 : -1));
@@ -80,14 +81,16 @@ function pickExercise() {
     body: (close) => trained.length
       ? h('div', { class: 'picker-list' }, trained.map((e) => {
         const pr = store.personalRecord(e.id);
-        return h('button', {
+        return onHold(h('button', {
           class: 'picker-row picker-row--pr', type: 'button',
           onclick: () => { close(); location.hash = `#/napredek/vaja/${e.id}`; },
         },
         h('span', { class: 'picker-row__main' },
           h('span', { class: 'picker-row__name' }, e.name),
           h('span', { class: 'picker-row__sub' }, `${e.last ? `zadnjič ${fmtRelative(e.last)} · ` : ''}${e.sessions} ${plural(e.sessions, ['trening', 'treninga', 'treningi', 'treningov'])}`)),
-        pr ? h('span', { class: 'pr-chip tabular' }, prText(pr, '')) : null);
+        pr ? h('span', { class: 'pr-chip tabular' }, prText(pr, '')) : null), () => actionSheet(e.name, [
+          { label: 'Izbriši vajo', icon: 'trash', danger: true, hint: 'povsod', onSelect: () => deleteExercise(e, () => { close(); ctx.rerender(); }) },
+        ]));
       }))
       : h('p', { class: 'sheet__text' }, 'Ko shraniš prvi trening, tu izbereš vajo in vidiš njen PR in oceno 1RM.'),
   });
@@ -96,7 +99,7 @@ function pickExercise() {
 let monthOffset = 0;   // 0 = ta mesec, -1 = prejšnji …
 
 /**
- * Koledar meseca: rdeč krog = dan s treningom (povezava na trening v arhivu),
+ * Koledar meseca: poln krog = dan s treningom (povezava na trening v arhivu),
  * obroč = cardio, obris = danes. Pod imenom meseca niz tednov.
  */
 function calendarCard(ctx) {

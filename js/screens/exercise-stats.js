@@ -1,12 +1,13 @@
-// Statistika ene vaje (#/napredek/vaja/<id>): PR, koledar "Kdaj sem jo delala" s serijami
+// Statistika ene vaje (#/napredek/vaja/<id>): PR, koledar vaje s serijami
 // izbranega dne, ocena 1RM. Ni svoj zavihek: usmeri ga Napredek.
 import * as store from '../store.js';
 import {
-  h, subHeader, iconButton, iconEl, actionSheet, confirmSheet, undoToast,
+  h, subHeader, iconButton, iconEl, actionSheet,
   fmt, fmtClock, fmtRelative, fmtDateLong, fmtDayMonth, monthName, plural, MONTHS_GEN, WEEK_LETTERS,
 } from '../ui.js';
 import { lineChart, filterPeriod } from '../chart.js';
-import { setLabels, BAND_INFO, renameExercise, mergeExercisePicker } from './training.js';
+import { bandName } from '../bands.js';
+import { setLabels, renameExercise, mergeExercisePicker, deleteExercise } from './training.js';
 
 // Obdobje grafa 1RM. id-ji so isti kot v chart.js, da velja filterPeriod.
 const PERIODS = [
@@ -29,7 +30,7 @@ export function renderExerciseStats(root, ctx, id) {
     return;
   }
   const sessions = store.exerciseSessions(id);
-  // Nazaj tja, od koder si prišla (trening, seznam vaj, Napredek, arhiv).
+  // Nazaj na prejšnji zaslon (trening, seznam vaj, Napredek, arhiv).
   const prev = document.body.dataset.prev || '';
   const back = prev.startsWith('#/') && !prev.includes('/vaja/') ? prev : '#/napredek';
 
@@ -84,7 +85,7 @@ function recordTile(ex, sessions, kind) {
     let best = null;
     for (const s of sessions) for (const x of s.sets) if (x.kind === 'band' && x.reps > 0 && (!best || x.reps > best.reps)) best = { ...x, date: s.date };
     return tile(best ? ['×', ` ${best.reps}`] : '—',
-      sub(best ? h('b', null, fmtRelative(best.date)) : null, best && best.band ? BAND_INFO[best.band].name : 'največ ponovitev'));
+      sub(best ? h('b', null, fmtRelative(best.date)) : null, best && best.band ? bandName(best.band) : 'največ ponovitev'));
   }
   const pr = store.personalRecord(ex.id);
   const { points } = store.strengthSeries(ex.id);
@@ -106,7 +107,7 @@ function sub(strong, text) {
 }
 
 // ---------------------------------------------------------------------------
-// Kdaj sem jo delala: koledar, pod njim serije izbranega dne
+// Koledar vaje, pod njim serije izbranega dne
 // ---------------------------------------------------------------------------
 
 
@@ -156,7 +157,7 @@ function calendarCard(ex, sessions) {
     const title = monthName(m - 1);
     card.replaceChildren(...[
       h('div', { class: 'card-head' },
-        h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('calendar', 16)), h('h2', { class: 'card-title' }, 'Kdaj sem jo delala'))),
+        h('div', { class: 'card-head__title' }, h('span', { class: 'ring' }, iconEl('calendar', 16)), h('h2', { class: 'card-title' }, 'Koledar vaje'))),
       h('div', { class: 'month-head' },
         h('h3', null, `${title.charAt(0).toUpperCase()}${title.slice(1)} ${y}`),
         h('div', { class: 'month-head__nav' },
@@ -169,7 +170,7 @@ function calendarCard(ex, sessions) {
         h('span', null, h('i', { class: 'is-sel' }), 'izbran dan')),
       dayInfo(byDay.get(calDay) || [], records),
       byDay.size > 1 ? h('p', { class: 'ex-cal__tap' }, [...byDay.keys()].filter((k) => k.startsWith(calMonth)).length > 1
-        ? 'Dotakni se drugega rdečega dneva, da vidiš njegove serije.'
+        ? 'Dotakni se drugega obarvanega dneva, da vidiš njegove serije.'
         : 'Starejše treninge najdeš s puščico ‹ (prejšnji mesec).') : null,
     ].filter(Boolean));
   };
@@ -195,7 +196,7 @@ function dayInfo(list, records) {
 function setWords(x) {
   const reps = (n) => `${n} ${plural(n, ['ponovitev', 'ponovitvi', 'ponovitve', 'ponovitev'])}`;
   if (x.kind === 'time') return x.seconds ? h('b', { class: 'tabular' }, fmtClock(x.seconds)) : '—';
-  if (x.kind === 'band') return [h('b', null, x.band ? BAND_INFO[x.band].name : 'Elastika'), x.reps != null ? ` × ${reps(x.reps)}` : ''];
+  if (x.kind === 'band') return [h('b', null, x.band ? bandName(x.band) : 'Elastika'), x.reps != null ? ` × ${reps(x.reps)}` : ''];
   if (!x.weightKg) return x.reps != null ? h('b', null, reps(x.reps)) : '—';
   return [h('b', { class: 'tabular' }, `${fmt(x.weightKg, 2)} kg`), x.reps != null ? ` × ${reps(x.reps)}` : ''];
 }
@@ -238,13 +239,7 @@ function exerciseMenu(ctx, ex) {
     { label: ex.usesBodyweight ? 'Vaja z lastno težo: DA' : 'Vaja z lastno težo: NE', icon: 'scale',
       hint: 'graf moči prišteje telesno težo',
       onSelect: () => { store.updateExercise(ex.id, { usesBodyweight: !ex.usesBodyweight }); ctx.rerender(); } },
-    { label: 'Izbriši vajo povsod', icon: 'trash', danger: true, onSelect: async () => {
-      if (await confirmSheet({ title: `Izbrišem "${ex.name}"?`, message: 'Vaja izgine iz vseh treningov, predlog in grafov. Takoj zatem lahko še razveljaviš.', confirmLabel: 'Izbriši povsod', danger: true })) {
-        const snap = store.snapshot();
-        store.removeExercise(ex.id);
-        location.hash = '#/napredek';
-        undoToast(`${ex.name} izbrisana`, () => { store.restore(snap); location.hash = `#/napredek/vaja/${ex.id}`; });
-      }
-    } },
+    { label: 'Izbriši vajo', icon: 'trash', danger: true, hint: 'povsod',
+      onSelect: () => deleteExercise(ex, () => { location.hash = '#/napredek'; }, `#/napredek/vaja/${ex.id}`) },
   ]);
 }

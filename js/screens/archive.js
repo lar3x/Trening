@@ -2,7 +2,7 @@
 // ponovi, uredi, izbriši. Ni svoj zavihek, zato ga ni v SCREENS.
 import * as store from '../store.js';
 import {
-  h, iconEl, confirmSheet, toast, undoToast, subHeader,
+  h, iconEl, actionSheet, confirmSheet, toast, undoToast, subHeader, onHold,
   fmtDate, fmtDateLong, fmtDuration, plural, monthName,
 } from '../ui.js';
 import { describeSet, setLabels } from './training.js';
@@ -65,19 +65,32 @@ export function renderArchive(root) {
         group = h('div', { class: 'list' });
         list.append(group);
       }
-      group.append(h('div', { class: 'list-row-wrap' },
+      group.append(onHold(h('div', { class: 'list-row-wrap' },
         h('a', { class: 'list-row', href: `#/trening/arhiv/${w.id}` },
           h('span', { class: 'date-badge' }, h('strong', null, String(d.getDate())), h('span', null, fmtDateLong(d).slice(0, 3))),
           h('span', { class: 'list-row__main' },
             h('span', { class: 'list-row__title' }, w.name),
             h('span', { class: 'list-row__sub' }, workoutSub(w)))),
-        repeatButton(w)));
+        repeatButton(w)), () => actionSheet(w.name, [
+        { label: 'Ponovi', icon: 'repeat', onSelect: () => repeatFromArchive(w) },
+        { label: 'Uredi', icon: 'note', onSelect: () => editFromArchive(w) },
+        { label: 'Izbriši trening', icon: 'trash', danger: true, onSelect: () => deleteWorkout(w, renderList, renderList) },
+      ])));
     }
   };
   search.addEventListener('input', () => { archiveQuery = search.value; renderList(); });
   renderList();
   body.append(search, list);
   root.append(body);
+}
+
+/** Potrdi in izbriše trening. after() po izbrisu, undone() po razveljavitvi. */
+async function deleteWorkout(w, after, undone) {
+  if (!(await confirmSheet({ title: 'Izbrišem trening?', message: `${w.name}, ${fmtDate(w.date)}. Izgine iz arhiva in grafov. Predloga in vaje ostanejo.`, confirmLabel: 'Izbriši', danger: true }))) return;
+  const snap = store.snapshot();
+  store.removeWorkout(w.id);
+  after();
+  undoToast('Trening izbrisan', () => { store.restore(snap); undone(); });
 }
 
 export function renderWorkoutDetail(root, id) {
@@ -111,14 +124,7 @@ export function renderWorkoutDetail(root, id) {
   }
   body.append(h('button', {
     class: 'btn btn--danger-ghost btn--block', type: 'button',
-    onclick: async () => {
-      if (await confirmSheet({ title: 'Izbrišem trening?', message: `${w.name}, ${fmtDate(w.date)}. Izgine iz arhiva in grafov. Predloga in vaje ostanejo.`, confirmLabel: 'Izbriši', danger: true })) {
-        const snap = store.snapshot();
-        store.removeWorkout(w.id);
-        location.hash = '#/trening/arhiv';
-        undoToast('Trening izbrisan', () => { store.restore(snap); location.hash = `#/trening/arhiv/${w.id}`; });
-      }
-    },
+    onclick: () => deleteWorkout(w, () => { location.hash = '#/trening/arhiv'; }, () => { location.hash = `#/trening/arhiv/${w.id}`; }),
   }, iconEl('trash', 18), 'Izbriši trening'));
   root.append(body);
 }

@@ -34,7 +34,7 @@ Not a coach and not a social network: a private notebook that knows your own his
 - Sections: Trening, Cardio, Prehrana, Telo, Napredek. No Strava (explicitly dropped).
 - Food: a built-in list of basic foods, own foods, own saved meals, packaged products by barcode or online search, label photo. A meal photo gives a one-off estimate; neither the photo nor the estimate is kept anywhere else.
 - Weekly averages (Monday to Sunday) of weight, calories and protein for a check-in.
-- Set kinds: normal (load × reps), band (elastika colour × reps), time (mm:ss), empty (placeholder). No superset/dropset/myoreps.
+- Set kinds: normal (load × reps), band (elastika thickness and colour × reps; own list in settings), time (mm:ss), empty (placeholder). No superset/dropset/myoreps.
 - Cardio entry: activity type, duration, distance, kcal.
 - Stats: estimated 1RM per exercise + PRs; body weight and measurements over time; cardio totals per week/month; calendar of training days and weekly streak.
 - Data: localStorage on the device, single store module, versioned schema with migrations; manual JSON export/import, optional weekly backup (Mondays) to Google Drive. API keys and the Drive address are never in the code or in a backup.

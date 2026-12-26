@@ -1,8 +1,9 @@
-// Zaslon TELO: telesna teža in meritve (obseg pasu, roke …), en vnos na dan, graf.
+// Zaslon TELO: telesna teža, koraki in meritve (obseg pasu, roke …), en vnos na dan, graf.
+// Vsi pretekli vnosi so pod #/telo/arhiv.
 import * as store from '../store.js';
 import {
-  h, pageHeader, iconButton, iconEl, actionSheet, confirmSheet, promptSheet, openSheet, toast, undoToast,
-  fmt, parseNum, fmtDate, fmtDateLong, fmtRelative, fmtDayShort, fmtDayMonth,
+  h, pageHeader, subHeader, iconButton, iconEl, actionSheet, confirmSheet, promptSheet, openSheet, toast, undoToast, onHold,
+  fmt, parseNum, fmtDate, fmtDateLong, fmtRelative, fmtDayShort, fmtDayMonth, weekdayShort, monthName,
 } from '../ui.js';
 import { lineChart, barChart, periodControl, filterPeriod } from '../chart.js';
 import { openSettings } from '../settings.js';
@@ -18,11 +19,11 @@ export const screen = {
   icon: 'scale',
   label: 'Telo',
   render(root, ctx, params) {
+    if (params && params[0] === 'arhiv') return renderArchive(root, ctx);
     // #/telo/koraki odpre korake naravnost (za obvestila ali bližnjico).
     // Pot se takoj vrne na #/telo, sicer bi vsak nov izris spet izbral korake.
     if (params && params[0] === 'koraki') { selected = STEPS; history.replaceState(null, '', '#/telo'); }
-    const measurements = store.listMeasurements();
-    if (selected !== WEIGHT && selected !== STEPS && !store.getMeasurement(selected)) selected = WEIGHT;
+    checkSelected();
     const m = selected === WEIGHT || selected === STEPS ? null : store.getMeasurement(selected);
     const unit = m ? m.unit : 'kg';
     const entries = m
@@ -32,16 +33,7 @@ export const screen = {
     root.append(pageHeader({ title: 'Telo', right: [iconButton('gear', 'Nastavitve', openSettings)] }));
     const body = h('div', { class: 'content' });
 
-    // --- izbira, kaj merimo ---
-    const chip = (id, label) => h('button', {
-      class: `chip${selected === id ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(selected === id),
-      onclick: () => { selected = id; ctx.rerender(); },
-    }, label);
-    body.append(h('div', { class: 'chips chips--scroll' },
-      chip(WEIGHT, 'Teža'),
-      chip(STEPS, 'Koraki'),
-      measurements.map((x) => chip(x.id, x.name)),
-      h('button', { class: 'chip chip--add', type: 'button', onclick: () => newMeasurement(ctx) }, iconEl('plus', 16), 'Meritev')));
+    body.append(measureChips(ctx, true));
 
     if (selected === STEPS) {
       renderSteps(body, ctx);
@@ -82,51 +74,112 @@ export const screen = {
     // Graf sam pokaže zadnjo vrednost in spremembo od začetka obdobja.
     const shown = filterPeriod(entries, period);
     body.append(h('div', { class: 'card card--chart' },
-      h('h2', { class: 'card-title chart__title' }, m ? m.name : 'Telesna teža'),
+      h('div', { class: 'card-head' }, h('h2', { class: 'card-title chart__title' }, m ? m.name : 'Telesna teža'),
+        m ? iconButton('more', `Možnosti za ${m.name}`, () => measurementMenu(ctx, m)) : null),
       lineChart(shown, { unit, digits: 1, minSpan: 2, empty: entries.length ? 'V tem obdobju ni vnosov.' : 'Graf se pokaže po prvem vnosu.' }),
       periodControl(period, (p) => { period = p; ctx.rerender(); })));
     if (!m && entries.length) {
       body.append(h('button', { class: 'btn btn--soft btn--quiet btn--block', type: 'button', onclick: openWeeklyAverages }, iconEl('chart', 18), 'Tedenska povprečja'));
     }
 
-    // --- pretekli vnosi ---
-    if (entries.length) {
-      body.append(h('div', { class: 'section-head' },
-        h('h2', { class: 'section-title' }, 'Vnosi'),
-        m ? h('button', { class: 'link', type: 'button', onclick: () => measurementMenu(ctx, m) }, 'Uredi meritev') : null));
-      const list = h('div', { class: 'list' });
-      const recent = [...entries].reverse();
-      const renderRows = (n) => {
-        list.innerHTML = '';
-        recent.slice(0, n).forEach((e, i) => {
-          const prev = recent[i + 1];
-          const d = prev ? Math.round((e.value - prev.value) * 100) / 100 : null;
-          list.append(h('button', {
-            class: 'list-row list-row--compact', type: 'button',
-            onclick: async () => {
-              if (await confirmSheet({ title: 'Izbrišem vnos?', message: `${fmtDate(e.date)}: ${fmt(e.value, 2)} ${unit}`, confirmLabel: 'Izbriši', danger: true })) {
-                const snap = store.snapshot();
-                m ? store.removeMeasurementEntry(e.id) : store.removeBodyweight(e.id);
-                ctx.rerender();
-                undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
-              }
-            },
-          },
-          h('span', { class: 'list-row__title tabular' }, `${fmt(e.value, 2)} ${unit}`),
-          d != null && d !== 0 ? h('span', { class: 'delta tabular' }, `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), 2)}`) : h('span'),
-          h('span', { class: 'list-row__sub' }, fmtRelative(e.date))));
-        });
-        if (recent.length > n) {
-          list.append(h('button', { class: 'list-more', type: 'button', onclick: () => renderRows(recent.length) }, `Pokaži vse (${recent.length})`));
-        }
-      };
-      renderRows(8);
-      body.append(list);
-    }
+    if (hasEntries()) body.append(archiveLink());
 
     root.append(body);
   },
 };
+
+/** Izbrana meritev je lahko medtem izbrisana. */
+function checkSelected() {
+  if (selected !== WEIGHT && selected !== STEPS && !store.getMeasurement(selected)) selected = WEIGHT;
+}
+
+/** Izbira, kaj merimo. full: tudi "+ Meritev" in dolg pritisk na svojo meritev za izbris. */
+function measureChips(ctx, full = false) {
+  const chip = (id, label) => h('button', {
+    class: `chip${selected === id ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(selected === id),
+    onclick: () => { selected = id; ctx.rerender(); },
+  }, label);
+  return h('div', { class: 'chips chips--scroll' },
+    chip(WEIGHT, 'Teža'),
+    chip(STEPS, 'Koraki'),
+    store.listMeasurements().map((x) => (full ? onHold(chip(x.id, x.name), () => measurementMenu(ctx, x)) : chip(x.id, x.name))),
+    full ? h('button', { class: 'chip chip--add', type: 'button', onclick: () => newMeasurement(ctx) }, iconEl('plus', 16), 'Meritev') : null);
+}
+
+// ---------------------------------------------------------------------------
+// Arhiv meritev: vsi vnosi izbrane meritve po mesecih
+// ---------------------------------------------------------------------------
+
+let archiveLimit = 60;
+
+const hasEntries = () => store.listBodyweight().length > 0 || store.listSteps().length > 0
+  || store.listMeasurements().some((x) => store.listMeasurementEntries(x.id).length > 0);
+
+function archiveLink() {
+  return h('a', { class: 'btn btn--soft btn--quiet btn--block', href: '#/telo/arhiv' }, iconEl('calendar', 18), 'Arhiv meritev');
+}
+
+/** Vnosi izbrane meritve, najnovejši prvi, z zapisom, popravkom in izbrisom. */
+function selectedEntries() {
+  if (selected === STEPS) {
+    return store.listSteps().reverse().map((e) => {
+      const en = store.stepsEnergy(e.steps, e.date);
+      return { date: e.date, text: `${fmtSteps(e.steps)} korakov`, side: en ? `≈ ${en.kcal} kcal` : '', value: String(e.steps),
+        save: (v) => store.setSteps(e.date, store.parseSteps(v)), remove: () => store.removeSteps(e.id) };
+    });
+  }
+  const m = selected === WEIGHT ? null : store.getMeasurement(selected);
+  const unit = m ? m.unit : 'kg';
+  const list = (m ? store.listMeasurementEntries(m.id) : store.listBodyweight().map((e) => ({ ...e, value: e.weightKg }))).reverse();
+  return list.map((e, i) => {
+    const d = list[i + 1] ? Math.round((e.value - list[i + 1].value) * 100) / 100 : 0;
+    return { date: e.date, text: `${fmt(e.value, 2)} ${unit}`, side: d ? `${d > 0 ? '+' : '−'}${fmt(Math.abs(d), 2)}` : '', value: String(e.value).replace('.', ','),
+      save: (v) => (m ? store.setMeasurementEntry(m.id, e.date, parseNum(v)) : store.setBodyweight(e.date, parseNum(v))),
+      remove: () => (m ? store.removeMeasurementEntry(e.id) : store.removeBodyweight(e.id)) };
+  });
+}
+
+function renderArchive(root, ctx) {
+  checkSelected();
+  root.append(subHeader({ back: '#/telo', title: 'Arhiv meritev' }));
+  const body = h('div', { class: 'content' }, measureChips(ctx));
+  root.append(body);
+  const all = selectedEntries();
+  if (!all.length) { body.append(h('p', { class: 'muted-note' }, 'Tu še ni vnosov.')); return; }
+
+  const wrap = h('div');
+  let month = null, group = null;
+  for (const e of all.slice(0, archiveLimit)) {
+    if (e.date.slice(0, 7) !== month) {
+      month = e.date.slice(0, 7);
+      const [y, mm] = month.split('-').map(Number);
+      group = h('div', { class: 'list' });
+      wrap.append(h('p', { class: 'group-label' }, `${monthName(mm - 1)} ${y}`), group);
+    }
+    const menu = () => actionSheet(`${fmtDate(e.date)}: ${e.text}`, [
+      { label: 'Uredi', icon: 'note', onSelect: async () => {
+        const v = await promptSheet({ title: fmtDate(e.date), value: e.value, inputmode: 'decimal', confirmLabel: 'Shrani' });
+        if (v == null) return;
+        if (!e.save(v)) { toast('Ta številka ne gre'); return; }
+        ctx.rerender();
+      } },
+      { label: 'Izbriši', icon: 'trash', danger: true, onSelect: async () => {
+        if (!(await confirmSheet({ title: 'Izbrišem vnos?', message: `${fmtDate(e.date)}: ${e.text}`, confirmLabel: 'Izbriši', danger: true }))) return;
+        const snap = store.snapshot();
+        e.remove(); ctx.rerender();
+        undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
+      } },
+    ]);
+    group.append(onHold(h('button', { class: 'list-row', type: 'button', onclick: menu },
+      h('span', { class: 'date-badge' }, h('strong', null, String(Number(e.date.slice(8)))), h('span', null, weekdayShort(e.date))),
+      h('span', { class: 'list-row__main' }, h('span', { class: 'list-row__title tabular' }, e.text)),
+      h('span', { class: 'delta tabular' }, e.side)), menu));
+  }
+  if (all.length > archiveLimit) {
+    wrap.append(h('button', { class: 'list-more', type: 'button', onclick: () => { archiveLimit += 120; ctx.rerender(); } }, `Pokaži starejše (${all.length - archiveLimit})`));
+  }
+  body.append(wrap);
+}
 
 // ---------------------------------------------------------------------------
 // Koraki: ena številka na dan, vpisana na roko
@@ -213,34 +266,7 @@ function renderSteps(body, ctx) {
           h('span', null, 'povprečje 7 dni')))));
   }
 
-  if (entries.length) {
-    body.append(h('h2', { class: 'section-title' }, 'Vnosi'));
-    const list = h('div', { class: 'list' });
-    const recent = [...entries].reverse();
-    const renderRows = (n) => {
-      list.innerHTML = '';
-      recent.slice(0, n).forEach((e) => {
-        const en = kcalOf(e);
-        list.append(h('button', {
-          class: 'list-row list-row--compact', type: 'button',
-          onclick: async () => {
-            if (await confirmSheet({ title: 'Izbrišem vnos?', message: `${fmtDate(e.date)}: ${fmtSteps(e.steps)} korakov`, confirmLabel: 'Izbriši', danger: true })) {
-              const snap = store.snapshot();
-              store.removeSteps(e.id);
-              ctx.rerender();
-              undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
-            }
-          },
-        },
-        h('span', { class: 'list-row__title tabular' }, `${fmtSteps(e.steps)}`),
-        h('span', { class: 'delta tabular' }, en ? `≈ ${en.kcal} kcal` : ''),
-        h('span', { class: 'list-row__sub' }, fmtRelative(e.date))));
-      });
-      if (recent.length > n) list.append(h('button', { class: 'list-more', type: 'button', onclick: () => renderRows(recent.length) }, `Pokaži vse (${recent.length})`));
-    };
-    renderRows(8);
-    body.append(list);
-  }
+  if (hasEntries()) body.append(archiveLink());
 }
 
 function fmtWeekday(day) {

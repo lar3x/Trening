@@ -67,6 +67,9 @@ for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
 }
 document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
+// Android ob dolgem pritisku na povezavo pokaže svoj meni (kopiraj naslov …); v aplikaciji nima smisla.
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); });
+
 // Nastavitve (npr. višina) javijo spremembo, ki vpliva na prikaz.
 window.addEventListener('app:rerender', () => render({ keepScroll: true }));
 window.addEventListener('hashchange', (e) => {
@@ -93,7 +96,7 @@ function backupReminder() {
     title: 'Čas za varnostno kopijo',
     onClose: () => { if (store.backupReminderDue()) store.snoozeBackupReminder(); },
     body: (close) => h('div', { class: 'stack' },
-      h('p', { class: 'sheet__text' }, `Podatki so samo na tem telefonu. ${last ? `Zadnja kopija je bila ${fmtDate(last)}.` : 'Kopije še nisi naredila.'} Shrani jo na Drive, v Datoteke ali pošlji po e-pošti.`),
+      h('p', { class: 'sheet__text' }, `Podatki so samo na tem telefonu. ${last ? `Zadnja kopija je bila ${fmtDate(last)}.` : 'Kopije še ni.'} Shrani jo na Drive, v Datoteke ali pošlji po e-pošti.`),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => { store.snoozeBackupReminder(); close(); } }, 'Kasneje'),
         h('button', { class: 'btn btn--primary', type: 'button', onclick: async () => { if (await exportBackup()) close(); } }, 'Izvozi zdaj'))),

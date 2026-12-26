@@ -2,7 +2,7 @@
 // "+ Nov" za drugo vrsto, vsi vnosi so pod #/cardio/vsi.
 import * as store from '../store.js';
 import {
-  h, pageHeader, subHeader, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast,
+  h, pageHeader, subHeader, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast, onHold,
   fmt, parseNum, fmtDuration, fmtPace, fmtRelative, fmtHours, monthName, plural,
 } from '../ui.js';
 import { icon } from '../icons.js';
@@ -45,23 +45,32 @@ export const screen = {
 /** Vrstica vrste: ime, kdaj zadnjič, zadnji vnos. Dotik ali ▶ odpre vnos za to vrsto. */
 function typeRow(ctx, type, last, first) {
   const open = () => openEntry(ctx, type);
-  return h('div', { class: 'tpl-row' },
+  const menu = () => actionSheet(type, [
+    { label: 'Skrij', icon: 'eye-off', hint: 'vrneš jo v nastavitvah',
+      onSelect: () => {
+        store.setCardioTypeHidden(type, true); ctx.rerender();
+        undoToast(`${type} skrit`, () => { store.setCardioTypeHidden(type, false); ctx.rerender(); });
+      } },
+    { label: 'Izbriši zadnji vnos', icon: 'trash', danger: true, hint: fmtRelative(last.date), onSelect: () => deleteCardio(ctx, last) },
+  ]);
+  return onHold(h('div', { class: 'tpl-row' },
     h('button', { class: 'tpl-row__main', type: 'button', onclick: open, 'aria-label': `Vpiši ${type}` },
       h('span', { class: 'tpl-row__top' },
         h('strong', null, type),
         h('small', null, fmtRelative(last.date))),
       h('span', { class: 'tpl-row__ex' }, describeCardio(last) || '—')),
-    iconButton('more', `Možnosti za ${type}`, () => actionSheet(type, [
-      { label: 'Skrij', icon: 'eye-off', hint: 'vrneš jo v nastavitvah',
-        onSelect: () => {
-          store.setCardioTypeHidden(type, true); ctx.rerender();
-          undoToast(`${type} skrit`, () => { store.setCardioTypeHidden(type, false); ctx.rerender(); });
-        } },
-    ])),
+    iconButton('more', `Možnosti za ${type}`, menu),
     h('button', {
       class: `play-btn${first ? ' play-btn--first' : ''}`, type: 'button',
       'aria-label': `Vpiši ${type}`, onclick: open, html: icon('play', 16),
-    }));
+    })), menu);
+}
+
+async function deleteCardio(ctx, c) {
+  if (!(await confirmSheet({ title: 'Izbrišem vnos?', message: `${c.type}, ${fmtRelative(c.date)}: ${describeCardio(c)}`, confirmLabel: 'Izbriši', danger: true }))) return;
+  const snap = store.snapshot();
+  store.removeCardio(c.id); ctx.rerender();
+  undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
 }
 
 /** Okno za nov vnos. Z vrsto (▶) je vrsta že izbrana; brez nje (+ Nov) se izbere ali vpiše. */
@@ -192,22 +201,14 @@ function history(ctx) {
       group = h('div', { class: 'list' });
       wrap.append(group);
     }
-    group.append(h('button', {
-      class: 'list-row', type: 'button',
-      onclick: () => actionSheet(`${c.type}, ${fmtRelative(c.date)}`, [
-        { label: 'Uredi', icon: 'note', onSelect: () => editCardio(ctx, c) },
-        { label: 'Izbriši', icon: 'trash', danger: true, onSelect: async () => {
-          if (await confirmSheet({ title: 'Izbrišem vnos?', message: `${c.type}, ${fmtRelative(c.date)}: ${describeCardio(c)}`, confirmLabel: 'Izbriši', danger: true })) {
-            const snap = store.snapshot();
-            store.removeCardio(c.id); ctx.rerender();
-            undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
-          }
-        } },
-      ]),
-    },
+    const menu = () => actionSheet(`${c.type}, ${fmtRelative(c.date)}`, [
+      { label: 'Uredi', icon: 'note', onSelect: () => editCardio(ctx, c) },
+      { label: 'Izbriši', icon: 'trash', danger: true, onSelect: () => deleteCardio(ctx, c) },
+    ]);
+    group.append(onHold(h('button', { class: 'list-row', type: 'button', onclick: menu },
     h('span', { class: 'list-row__main' },
       h('span', { class: 'list-row__title' }, c.type),
-      h('span', { class: 'list-row__sub' }, `${fmtRelative(c.date)} · ${describeCardio(c) || 'brez podatkov'}`))));
+      h('span', { class: 'list-row__sub' }, `${fmtRelative(c.date)} · ${describeCardio(c) || 'brez podatkov'}`))), menu));
   }
   if (list.length > historyLimit) {
     wrap.append(h('button', { class: 'btn btn--ghost btn--block', type: 'button', style: { marginTop: '12px' },

@@ -1,7 +1,7 @@
 // Service worker: aplikacija dela brez interneta.
 // Ob vsaki spremembi kode dvigni CACHE, sicer telefon servira staro različico.
 // Vsako novo datoteko dopiši v FILES.
-const CACHE = 'trening-v12';
+const CACHE = 'trening-v13';
 const FILES = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const FILES = [
   './js/app.js',
   './js/store.js',
   './js/theme.js',
+  './js/bands.js',
   './js/icons.js',
   './js/ui.js',
   './js/chart.js',
@@ -34,6 +35,10 @@ const FILES = [
   './icons/icon-512.png',
   './icons/icon-512-maskable.png',
   './icons/apple-touch-icon.png',
+  './icons/bands/xthin.png',
+  './icons/bands/thin.png',
+  './icons/bands/medium.png',
+  './icons/bands/thick.png',
 ];
 
 // cache: 'reload' = mimo predpomnilnika brskalnika (Pages dovoli 10 min), sicer bi se pod novim

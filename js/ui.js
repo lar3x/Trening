@@ -48,6 +48,39 @@ export function iconButton(name, label, onclick, cls = '') {
   return h('button', { class: `icon-btn ${cls}`, type: 'button', 'aria-label': label, onclick, html: icon(name) });
 }
 
+const HOLD_MS = 450;
+/**
+ * Dolg pritisk (drži prst na elementu) ali desni klik pokliče run, običajen dotik ostane.
+ * Dotik po držanju se požre, da ne odpre še povezave ali gumba pod prstom.
+ */
+export function onHold(el, run) {
+  let timer = null, press = null;
+  const cancel = () => { clearTimeout(timer); timer = null; press = null; };
+  const fire = () => {
+    cancel();
+    if (navigator.vibrate) navigator.vibrate(12);
+    const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+    const release = () => {
+      for (const t of ['pointerup', 'pointercancel']) window.removeEventListener(t, release, true);
+      setTimeout(() => document.removeEventListener('click', swallow, true), 250);
+    };
+    document.addEventListener('click', swallow, true);
+    for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, release, true);
+    run();
+  };
+  el.addEventListener('pointerdown', (e) => {
+    cancel();
+    if (e.button !== 0 || !e.isPrimary) return;
+    press = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(fire, HOLD_MS);
+  });
+  el.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancel(); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, cancel);
+  // Android dolg pritisk javi tudi kot contextmenu, včasih prej kot naš časovnik; miška z desnim klikom.
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (press) fire(); else if (e.pointerType === 'mouse') run(); });
+  return el;
+}
+
 /** Pozdrav po uri dneva. */
 export function greeting(d = new Date()) {
   const hr = d.getHours();
@@ -177,7 +210,7 @@ function enableDragToDismiss(panel, handles, close) {
   }
 }
 
-/** Okno z dejanji ([{ label, icon, danger, onSelect, hint }]). onCancel se pokliče, če ga zapreš brez izbire. */
+/** Okno z dejanji ([{ label, icon (ime ali element), danger, onSelect, hint }]). onCancel se pokliče, če ga zapreš brez izbire. */
 export function actionSheet(title, actions, onCancel = null) {
   let chosen = false;
   openSheet({
@@ -189,7 +222,7 @@ export function actionSheet(title, actions, onCancel = null) {
         type: 'button',
         onclick: () => { chosen = true; close(); a.onSelect(); },
       },
-      a.icon ? iconEl(a.icon, 20) : null,
+      a.icon instanceof Node ? a.icon : a.icon ? iconEl(a.icon, 20) : null,
       h('span', { class: 'action__label' }, a.label),
       a.hint ? h('span', { class: 'action__hint' }, a.hint) : null))),
   });
@@ -215,7 +248,7 @@ export function confirmSheet({ title, message, confirmLabel = 'Potrdi', danger =
 }
 
 /** Vnos besedila. Vrne Promise<string|null>. Večvrstični zapisek se shrani tudi, če okno samo zapreš. */
-export function promptSheet({ title, value = '', placeholder = '', confirmLabel = 'Potrdi', multiline = false }) {
+export function promptSheet({ title, value = '', placeholder = '', confirmLabel = 'Potrdi', multiline = false, inputmode = null }) {
   return new Promise((resolve) => {
     let answered = false;
     let input;
@@ -225,7 +258,7 @@ export function promptSheet({ title, value = '', placeholder = '', confirmLabel 
       body: (close) => {
         input = multiline
           ? h('textarea', { class: 'field', rows: 4, placeholder })
-          : h('input', { class: 'field', type: 'text', placeholder, autocomplete: 'off', enterkeyhint: 'done' });
+          : h('input', { class: 'field', type: 'text', inputmode, placeholder, autocomplete: 'off', enterkeyhint: 'done' });
         input.value = value;
         const submit = () => { answered = true; resolve(input.value.trim()); close(); };
         if (!multiline) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });

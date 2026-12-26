@@ -4,6 +4,7 @@ import { OFF_SOURCE } from './off.js';
 import { ACCENTS, currentAccent, setAccent } from './theme.js';
 import { h, openSheet, iconEl, confirmSheet, toast, fmtDate, fmtRelative, parseNum, plural } from './ui.js';
 import { icon } from './icons.js';
+import { openBands } from './bands.js';
 import { providerOf } from './meal-ai.js';
 import { DRIVE_SCRIPT, isDriveUrl, uploadBackup } from './drive.js';
 
@@ -38,7 +39,11 @@ export function openSettings() {
           h('span', { class: 'action__hint' }, n ? String(n) : ''), iconEl('chevron', 18));
       };
       paintHidden();
-      wrap.append(h('section', null, h('h3', { class: 'settings-title' }, 'Trening'), h('div', { class: 'action-list' }, hiddenBtn)));
+      const bandsBtn = h('button', { class: 'action', type: 'button', onclick: () => openBands(() => paintBands()) });
+      const paintBands = () => bandsBtn.replaceChildren(iconEl('band', 20), h('span', { class: 'action__label' }, 'Elastike'),
+        h('span', { class: 'action__hint' }, String(store.listBands().length)), iconEl('chevron', 18));
+      paintBands();
+      wrap.append(h('section', null, h('h3', { class: 'settings-title' }, 'Trening'), h('div', { class: 'action-list' }, bandsBtn, hiddenBtn)));
 
       // --- telo ---
       const height = h('input', {

@@ -1,9 +1,9 @@
-// Zaslon PREHRANA: kaj sem pojedla po obrokih, koliko kalorij še ostane do dnevnega cilja.
+// Zaslon PREHRANA: pojedeno po obrokih in koliko kalorij še ostane do dnevnega cilja.
 // #/prehrana = danes, #/prehrana/2026-11-30 = pretekli dan.
 import * as store from '../store.js';
 import {
-  h, pageHeader, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast,
-  fmt, parseNum, fmtDateLong, fmtDayShort, weekdayShort,
+  h, pageHeader, iconButton, iconEl, openSheet, actionSheet, confirmSheet, toast, undoToast, onHold,
+  fmt, parseNum, fmtDateLong, fmtDayShort, weekdayShort, plural,
 } from '../ui.js';
 import { openSettings, openAiKey } from '../settings.js';
 import { OFF_SOURCE, normalizeBarcode, isStoreCode, lookupProduct, searchProducts, looksWrong } from '../off.js';
@@ -30,12 +30,8 @@ export const screen = {
     const body = h('div', { class: 'content' });
     body.append(dayCard(day));
     const entries = store.foodEntriesOn(day);
-    // Privzeto Zajtrk, Kosilo, Večerja, Prigrizki; "Dodaj obrok" doda še enega, ime se preimenuje s ✎.
-    for (const meal of store.mealsOn(day)) body.append(mealCard(ctx, day, meal, entries.filter((e) => e.meal === meal.id)));
-    body.append(h('button', {
-      class: 'btn btn--dashed btn--block meal-add', type: 'button',
-      onclick: () => { const m = store.addMeal(day); ctx.rerender(); if (m) openPicker(ctx, day, m.id); },
-    }, iconEl('plus', 18), 'Dodaj obrok'));
+    // Vedno Zajtrk, Kosilo, Večerja, Prigrizki (in stari dodatni obroki, če imajo hrano).
+    body.append(h('div', { class: 'meals' }, store.mealsOn(day).map((meal) => mealCard(ctx, day, meal, entries.filter((e) => e.meal === meal.id)))));
     body.append(h('button', { class: 'btn btn--soft btn--quiet btn--block home-archive', type: 'button', onclick: openWeeklyAverages },
       iconEl('chart', 18), 'Tedenska povprečja'));
     root.append(body);
@@ -116,71 +112,61 @@ function qtyText(e) {
   return `${fmt(e.qty, 1)} g`;
 }
 
+/** Obrok: ime, kcal in + v eni vrstici, pod njo hrana. Meni (⋯ ali dolg pritisk) ima samo obrok s hrano. */
 function mealCard(ctx, day, meal, entries) {
   const kcal = entries.reduce((s, e) => s + store.entryTotals(e).kcal, 0);
-  const add = () => openPicker(ctx, day, meal.id);
-  const card = h('section', { class: 'card meal-card' },
-    h('div', { class: 'meal-card__head' },
-      h('button', { class: 'meal-card__name', type: 'button', 'aria-label': `Preimenuj ${meal.name}`, onclick: () => renameMeal(ctx, day, meal, entries) },
-        h('h2', null, meal.name), iconEl('note', 15)),
-      entries.length
-        ? h('span', { class: 'meal-card__right' },
-          h('span', { class: 'tabular' }, `${fmt(Math.round(kcal), 0)} kcal`),
-          h('button', { class: 'add-round', type: 'button', 'aria-label': `Dodaj hrano v ${meal.name}`, onclick: add }, iconEl('plus', 20)))
-        : null));
+  const n = entries.length;
+  const menu = () => actionSheet(meal.name, [
+    { label: 'Shrani med moje obroke', icon: 'layers',
+      onSelect: () => openSavedMeal({ ctx, day, items: entries, onSaved: (m) => toast(`${m.name} je med mojimi obroki`) }) },
+    { label: 'Izprazni obrok', icon: 'trash', danger: true, hint: `${n} ${plural(n, ['vnos', 'vnosa', 'vnosi', 'vnosov'])}`,
+      onSelect: async () => {
+        if (n > 1 && !(await confirmSheet({ title: `Izpraznim "${meal.name}"?`, message: `Izbrisana bo vsa hrana v njem (${n}). Takoj zatem lahko še razveljaviš.`, confirmLabel: 'Izprazni', danger: true }))) return;
+        const snap = store.snapshot();
+        store.clearMeal(day, meal.id); ctx.rerender();
+        undoToast(`${meal.name}: izpraznjeno`, () => { store.restore(snap); ctx.rerender(); });
+      } },
+  ]);
+  const head = h('div', { class: 'meal-card__head' },
+    h('h2', null, meal.name),
+    n ? iconButton('more', `Možnosti za ${meal.name}`, menu, 'meal-card__more') : null,
+    n ? h('span', { class: 'meal-card__kcal tabular' }, `${fmt(Math.round(kcal), 0)} kcal`) : null,
+    h('button', { class: 'add-round', type: 'button', 'aria-label': `Dodaj hrano v ${meal.name}`, onclick: () => openPicker(ctx, day, meal.id) }, iconEl('plus', 20)));
+  if (n) onHold(head, menu);
+  const card = h('section', { class: 'card meal-card' }, head);
   for (const e of entries) {
     const x = store.entryTotals(e);
-    card.append(h('button', {
-      class: 'food-row', type: 'button',
-      onclick: () => openAmount({ entry: e, day, meal: e.meal, onDone: () => ctx.rerender() }),
-    },
-    h('span', { class: 'food-row__main' },
-      h('span', { class: 'food-row__name' }, e.name),
-      h('span', { class: 'food-row__sub' }, `${qtyText(e)}${x.protein >= 1 ? ` · B ${fmt(Math.round(x.protein), 0)} g` : ''}`)),
-    h('span', { class: 'food-row__kcal tabular' }, fmt(Math.round(x.kcal), 0))));
-  }
-  if (!entries.length) {
-    card.append(h('button', { class: 'btn btn--dashed btn--block meal-card__add', type: 'button', onclick: add }, iconEl('plus', 18), 'Dodaj hrano'));
+    const edit = () => openAmount({ entry: e, day, meal: e.meal, onDone: () => ctx.rerender() });
+    card.append(onHold(h('button', { class: 'food-row', type: 'button', onclick: edit },
+      h('span', { class: 'food-row__main' },
+        h('span', { class: 'food-row__name' }, e.name),
+        h('span', { class: 'food-row__sub' }, `${qtyText(e)}${x.protein >= 1 ? ` · B ${fmt(Math.round(x.protein), 0)} g` : ''}`)),
+      h('span', { class: 'food-row__kcal tabular' }, fmt(Math.round(x.kcal), 0))), () => actionSheet(e.name, [
+      { label: 'Uredi količino', icon: 'note', onSelect: edit },
+      { label: 'Izbriši vnos', icon: 'trash', danger: true, onSelect: () => {
+        const snap = store.snapshot();
+        store.removeFoodEntry(e.id); ctx.rerender();
+        undoToast('Vnos izbrisan', () => { store.restore(snap); ctx.rerender(); });
+      } },
+    ])));
   }
   return card;
 }
 
-/** Ime obroka: polje in predlogi (dotik predloga takoj shrani). Tu se obrok tudi shrani med moje ali izbriše. */
-function renameMeal(ctx, day, meal, entries) {
-  const count = entries.length;
-  openSheet({
-    title: 'Ime obroka',
-    body: (close) => {
-      const input = h('input', { class: 'field', type: 'text', value: meal.name, autocomplete: 'off', 'aria-label': 'Ime obroka', enterkeyhint: 'done' });
-      const save = (name) => {
-        if (!String(name).trim()) { toast('Vpiši ime'); return; }
-        store.renameMeal(day, meal.id, name);
-        close(); ctx.rerender();
-      };
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(input.value); });
-      const sugg = store.mealNameSuggestions().filter((n) => store.normalizeName(n) !== store.normalizeName(meal.name));
-      const remove = async () => {
-        if (count && !(await confirmSheet({
-          title: `Izbrišem "${meal.name}"?`,
-          message: `Izbrisana bo tudi hrana v njem (${count}). Takoj zatem lahko še razveljaviš.`,
-          confirmLabel: 'Izbriši', danger: true,
-        }))) return;
-        const snap = store.snapshot();
-        store.removeMeal(day, meal.id);
-        close(); ctx.rerender();
-        undoToast('Obrok izbrisan', () => { store.restore(snap); ctx.rerender(); });
-      };
-      return h('div', { class: 'stack' },
-        input,
-        sugg.length ? h('div', { class: 'chips' }, sugg.map((n) => h('button', { class: 'chip', type: 'button', onclick: () => save(n) }, n))) : null,
-        h('button', { class: 'btn btn--primary btn--block', type: 'button', onclick: () => save(input.value) }, 'Shrani'),
-        count ? h('button', {
-          class: 'btn btn--ghost btn--block', type: 'button',
-          onclick: () => { close(); openSavedMeal({ ctx, day, items: entries, onSaved: (m) => toast(`${m.name} je med mojimi obroki`) }); },
-        }, iconEl('layers', 18), 'Shrani med moje obroke') : null,
-        h('button', { class: 'btn btn--danger-ghost btn--block', type: 'button', onclick: remove }, iconEl('trash', 18), 'Izbriši obrok'));
-    },
-  });
+/**
+ * Odpre izbiro slike. iPhone sam vpraša, ali kamera ali galerija; Android iz polja za slike odpre
+ * samo galerijo, zato tam vprašamo mi (capture odpre kamero).
+ */
+function choosePhoto(input) {
+  if (!/Android/i.test(navigator.userAgent)) { input.click(); return; }
+  const open = (camera) => {
+    if (camera) input.setAttribute('capture', 'environment'); else input.removeAttribute('capture');
+    input.click();
+  };
+  actionSheet('Slika', [
+    { label: 'Slikaj s kamero', icon: 'camera', onSelect: () => open(true) },
+    { label: 'Izberi iz galerije', icon: 'image', onSelect: () => open(false) },
+  ]);
 }
 
 // ---------- izbira živila ----------
@@ -216,7 +202,6 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
         class: 'btn btn--soft', type: 'button', 'aria-label': 'Skeniraj črtno kodo',
         onclick: () => openScan({ onFood: (food) => { renderList(); pick(food); } }),
       }, iconEl('barcode', 20), 'Črtna koda');
-      // Brez capture: telefon ponudi kamero ali sliko iz galerije.
       const photoInput = h('input', { type: 'file', accept: 'image/*', hidden: true });
       photoInput.addEventListener('change', () => {
         const file = photoInput.files && photoInput.files[0];
@@ -225,7 +210,7 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
       });
       const photoBtn = h('button', {
         class: 'btn btn--soft', type: 'button',
-        onclick: () => { if (store.getAiKey()) photoInput.click(); else openAiKey(); },
+        onclick: () => { if (store.getAiKey()) choosePhoto(photoInput); else openAiKey(); },
       }, iconEl('camera', 20), 'Slikaj obrok');
       const tabs = h('div', { class: 'segmented' });
       const list = h('div', { class: 'picker-list food-list' });
@@ -243,7 +228,7 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
         ctx.rerender();
       };
 
-      const row = (food, { last = null, more = null, onclick = () => pick(food) } = {}) => {
+      const row = (food, { last = null, menu = null, onclick = () => pick(food) } = {}) => {
         // Količina od zadnjič, vrednosti živila zdaj: toliko jih + tudi doda.
         if (last) last = { ...last, per: store.foodPer(food, last.unit) || last.per };
         const sub = last
@@ -268,7 +253,7 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
             },
           }, iconEl('plus', 20)));
         }
-        if (more) wrap.append(more);
+        if (menu) { wrap.append(iconButton('more', `Več: ${food.name}`, menu, 'food-pick__more')); onHold(wrap, menu); }
         return wrap;
       };
 
@@ -289,7 +274,15 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
       };
       const savedRow = (m) => {
         const kcal = m.items.reduce((s, x) => s + store.entryTotals(x).kcal, 0);
-        return h('div', { class: 'food-pick' },
+        const menu = () => actionSheet(m.name, [
+          { label: 'Uredi', icon: 'note', hint: 'ime, živila, količine', onSelect: () => openSavedMeal({ ctx, day, saved: m, onSaved: renderList }) },
+          { label: 'Izbriši', icon: 'trash', danger: true, hint: 'dnevnik ostane', onSelect: () => {
+            const snap = store.snapshot();
+            store.removeSavedMeal(m.id); renderList();
+            undoToast('Obrok izbrisan', () => { store.restore(snap); renderList(); ctx.rerender(); });
+          } },
+        ]);
+        return onHold(h('div', { class: 'food-pick' },
           h('button', {
             class: 'food-pick__main', type: 'button',
             onclick: () => openSavedMeal({ ctx, day, saved: m, onAdd: (items) => addSaved(m, items) }),
@@ -297,14 +290,7 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
           h('span', { class: 'food-row__name' }, m.name, h('span', { class: 'badge' }, 'obrok')),
           h('span', { class: 'food-row__sub' }, `${fmt(Math.round(kcal), 0)} kcal · ${m.items.map((x) => x.name).join(', ')}`)),
           h('button', { class: 'add-round', type: 'button', 'aria-label': `Dodaj ${m.name}`, onclick: () => addSaved(m, m.items) }, iconEl('plus', 20)),
-          iconButton('more', `Več: ${m.name}`, () => actionSheet(m.name, [
-            { label: 'Uredi', icon: 'note', hint: 'ime, živila, količine', onSelect: () => openSavedMeal({ ctx, day, saved: m, onSaved: renderList }) },
-            { label: 'Izbriši', icon: 'trash', danger: true, hint: 'dnevnik ostane', onSelect: () => {
-              const snap = store.snapshot();
-              store.removeSavedMeal(m.id); renderList();
-              undoToast('Obrok izbrisan', () => { store.restore(snap); renderList(); ctx.rerender(); });
-            } },
-          ]), 'food-pick__more'));
+          iconButton('more', `Več: ${m.name}`, menu, 'food-pick__more')), menu);
       };
       const savedMeals = (q = '') => (onPick ? [] : store.listSavedMeals().filter((m) => store.normalizeName(m.name).includes(store.normalizeName(q))));
 
@@ -360,9 +346,9 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
             }, iconEl('plus', 18), 'Ustvari svoj obrok'), h('h3', { class: 'settings-title' }, 'Moja hrana'));
           }
           const mine = store.listCustomFoods();
-          if (!mine.length) list.append(h('p', { class: 'picker-hint' }, 'Tu bodo živila, ki jih ustvariš sama, npr. izdelki iz trgovine s podatki z embalaže.'));
+          if (!mine.length) list.append(h('p', { class: 'picker-hint' }, 'Tu bodo tvoja živila, npr. izdelki iz trgovine s podatki z embalaže.'));
           for (const f of mine) {
-            list.append(row(f, { more: iconButton('more', `Več: ${f.name}`, () => actionSheet(f.name, [
+            list.append(row(f, { menu: () => actionSheet(f.name, [
               { label: 'Uredi', icon: 'note', onSelect: () => openFoodForm({ food: f, onSaved: () => { renderList(); ctx.rerender(); } }) },
               { label: 'Izbriši', icon: 'trash', danger: true, onSelect: async () => {
                 if (await confirmSheet({ title: 'Izbrišem živilo?', message: `${f.name} izgine s seznama. Že vpisani obroki ostanejo, kot so.`, confirmLabel: 'Izbriši', danger: true })) {
@@ -371,7 +357,7 @@ function openPicker(ctx, day, mealId, { onPick = null } = {}) {
                   undoToast('Živilo izbrisano', () => { store.restore(snap); renderList(); ctx.rerender(); });
                 }
               } },
-            ]), 'food-pick__more') }));
+            ]) }));
           }
         } else {
           for (const f of store.searchFoods('', 1000)) list.append(row(f));
@@ -981,7 +967,7 @@ function openFoodForm({ food = null, name = '', product = null, onSaved }) {
       const labelText = h('p', { class: 'hint scan-info', role: 'status', 'aria-live': 'polite' });
       const labelBtn = h('button', {
         class: 'btn btn--soft btn--block', type: 'button',
-        onclick: () => { if (store.getAiKey()) labelInput.click(); else openAiKey(); },
+        onclick: () => { if (store.getAiKey()) choosePhoto(labelInput); else openAiKey(); },
       }, iconEl('camera', 20), 'Slikaj deklaracijo');
       labelInput.addEventListener('change', async () => {
         const file = labelInput.files && labelInput.files[0];

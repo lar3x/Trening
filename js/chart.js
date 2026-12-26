@@ -77,14 +77,21 @@ export function lineChart(points, { unit = '', digits = 1, minSpan = 1, empty = 
     svg.append(s('line', { x1: 0, x2: W, y1: y, y2: y, class: 'chart__grid' }));
   }
 
-  // Datumi: prvi, srednji, zadnji.
-  const labelIdx = points.length > 2 ? [0, Math.floor((points.length - 1) / 2), points.length - 1] : points.map((_, i) => i);
-  for (const i of [...new Set(labelIdx)]) {
-    const p = points[i];
-    const anchor = points.length === 1 ? 'middle' : i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle';
+  // Datumi: prvi, zadnji in tisti, ki je najbližje sredini, če se z njima ne prekriva (vnosi niso
+  // enakomerno razporejeni). LABEL_GAP: od roba do sredine srednjega napisa, ~40 px na napis in razmik.
+  const LABEL_GAP = 70;
+  const label = (p, anchor) => {
     const t = s('text', { x: xs(p.date), y: H - 6, class: 'chart__tick', 'text-anchor': anchor });
     t.textContent = fmtDayShort(p.date);
     svg.append(t);
+  };
+  if (x1 === x0) label(points[0], 'middle');
+  else {
+    label(points[0], 'start');
+    label(points[points.length - 1], 'end');
+    const center = (L + W - R) / 2;
+    const mid = points.reduce((a, b) => (Math.abs(xs(b.date) - center) < Math.abs(xs(a.date) - center) ? b : a));
+    if (xs(mid.date) - L >= LABEL_GAP && W - R - xs(mid.date) >= LABEL_GAP) label(mid, 'middle');
   }
 
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${xs(p.date).toFixed(1)},${ys(p.value).toFixed(1)}`).join(' ');
